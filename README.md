@@ -54,13 +54,16 @@ vibenote/
 │   │   └── xvfb_manager.py   # Xvfb headless display buffer manager for Linux
 │   └── .env.example          # Environment variables template
 ├── frontend/
-│   ├── index.html            # Neon-dark styled glassmorphic dashboard UI with History Tab
-│   ├── app.js                # SocketIO client, MediaRecorder pipelines, & Chart.js
-│   └── styles.css            # Dark theme, layout grids, and animations
+│   └── index.html            # Neon-dark styled glassmorphic dashboard UI with History Tab & live capture
 ├── extension/
 │   ├── manifest.json         # Chrome Extension Manifest V3 config
 │   ├── content.js            # Message relay bridge in the browser tab context
-│   ├── background.js         # Service Worker & Popup Controller
+│   ├── background.js         # Service Worker, WebSocket keep-alive & session manager
+│   ├── offscreen.html        # Offscreen audio mixer host page
+│   ├── offscreen.js          # Web Audio tab + mic mixer & 5s WebM recorder
+│   ├── permission.html       # Visible microphone permission prompt page
+│   ├── permission.js         # Microphone permission helper
+│   ├── popup.js              # Popup capture & mode control logic
 │   └── popup.html            # Popup capture control UI
 ├── docker-compose.yml        # Docker service definition with XVFB and Playwright support
 └── README.md                 # Project setup and usage instructions

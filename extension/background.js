@@ -6,6 +6,42 @@ let selectedIndustry = "manufacturing";
 let currentSpeaker = "Speaker 1";
 let serverUrl = "http://localhost:5000";
 let activeTabId = null;
+let shouldStayConnected = false;
+let reconnectAttempts = 0;
+let reconnectTimer = null;
+
+const KEEPALIVE_ALARM = "vibenote-keepalive";
+
+// Restore active state if MV3 service worker wakes from suspension
+async function restoreStateFromStorage() {
+    const res = await chrome.storage.local.get([
+        'isCapturing',
+        'activeSessionId',
+        'serverUrl',
+        'industry',
+        'currentSpeaker'
+    ]);
+    if (res.isCapturing && res.activeSessionId) {
+        activeSessionId = res.activeSessionId;
+        serverUrl = res.serverUrl || serverUrl;
+        selectedIndustry = res.industry || selectedIndustry;
+        currentSpeaker = res.currentSpeaker || currentSpeaker;
+        shouldStayConnected = true;
+    }
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name !== KEEPALIVE_ALARM) return;
+    await restoreStateFromStorage();
+    if (shouldStayConnected && activeSessionId) {
+        if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+            console.log("[KeepAlive] Reconnecting WebSocket for active session:", activeSessionId);
+            connectWebSocket(serverUrl);
+        }
+    } else {
+        chrome.alarms.clear(KEEPALIVE_ALARM);
+    }
+});
 
 // Listen for messages from popup, content scripts, and offscreen document
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -13,85 +49,127 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.action === "START_CAPTURE") {
         selectedIndustry = message.industry || "manufacturing";
-        serverUrl = message.serverUrl || "http://localhost:5000";
-        
-        // 1. Query the active tab
+        serverUrl = (message.serverUrl || "http://localhost:5000").replace(/\/+$/, '');
+
         chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
             if (!tabs || tabs.length === 0) {
                 sendResponse({ status: "error", error: "No active tab found" });
                 return;
             }
-            
+
             const currentTab = tabs[0];
             activeTabId = currentTab.id;
-            
+
             try {
-                // 2. Call /api/join to start a backend session in extension mode
-                const joinResponse = await fetch(`${serverUrl}/api/join`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url: currentTab.url, industry: selectedIndustry, mode: "extension" })
-                });
-                
-                const joinData = await joinResponse.json();
-                if (!joinResponse.ok || joinData.status === 'error') {
-                    sendResponse({ status: "error", error: joinData.message || "Failed to join backend session" });
-                    return;
+                // 1. Attach to existing active extension-mode session if one exists, otherwise create one
+                let resolvedSessionId = null;
+                try {
+                    const activeRes = await fetch(`${serverUrl}/api/sessions/active`);
+                    if (activeRes.ok) {
+                        const activeData = await activeRes.json();
+                        if (activeData && activeData.extension_session) {
+                            resolvedSessionId = activeData.extension_session.session_id || activeData.extension_session.meeting_id;
+                            console.log("Attached to existing active extension session:", resolvedSessionId);
+                        }
+                    }
+                } catch (lookupErr) {
+                    console.warn("Active session lookup failed, falling back to /api/join:", lookupErr);
                 }
-                activeSessionId = joinData.session_id || joinData.meeting_id;
-                console.log("Created backend session:", activeSessionId);
-                
-                // 3. Obtain tab audio stream ID
+
+                if (!resolvedSessionId) {
+                    const joinResponse = await fetch(`${serverUrl}/api/join`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ url: currentTab.url, industry: selectedIndustry, mode: "extension" })
+                    });
+
+                    const joinData = await joinResponse.json();
+                    if (!joinResponse.ok || joinData.status === 'error') {
+                        sendResponse({ status: "error", error: joinData.message || "Failed to join backend session" });
+                        return;
+                    }
+                    resolvedSessionId = joinData.session_id || joinData.meeting_id;
+                    console.log("Created new backend session:", resolvedSessionId);
+                }
+
+                activeSessionId = resolvedSessionId;
+                shouldStayConnected = true;
+
+                // 2. Obtain tab audio stream ID
                 chrome.tabCapture.getMediaStreamId({ targetTabId: activeTabId }, async (streamId) => {
                     if (!streamId) {
                         console.error("Failed to get media stream ID");
+                        shouldStayConnected = false;
+                        activeSessionId = null;
                         sendResponse({ status: "error", error: "Tab capture permissions denied" });
                         return;
                     }
-                    
-                    // Connect WebSocket
+
+                    await chrome.storage.local.set({
+                        isCapturing: true,
+                        statusText: 'Live',
+                        activeSessionId,
+                        serverUrl,
+                        industry: selectedIndustry,
+                        currentSpeaker
+                    });
+
+                    chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
                     connectWebSocket(serverUrl);
-                    
-                    // Create offscreen document to capture audio
                     await startOffscreenDocument(streamId);
-                    
+
                     sendResponse({ status: "started", sessionId: activeSessionId });
                 });
-                
+
             } catch (err) {
                 console.error("Error starting session:", err);
+                shouldStayConnected = false;
+                activeSessionId = null;
                 sendResponse({ status: "error", error: err.message });
             }
         });
         return true; // Keep message channel open for async response
     }
-    
+
     else if (message.action === "STOP_CAPTURE") {
-        stopCapture();
-        sendResponse({ status: "stopped" });
+        stopCapture({ skipApiEnd: false }).then(() => {
+            sendResponse({ status: "stopped" });
+        });
+        return true;
     }
-    
-    else if (message.action === "audio_chunk") {
-        // Forward chunk received from offscreen document to WebSocket
-        if (ws && ws.readyState === WebSocket.OPEN && activeSessionId) {
-            const payload = {
-                session_id: activeSessionId,
-                audio: message.chunk,
-                chunk: message.chunk,
-                speaker: currentSpeaker,
-                industry: selectedIndustry
-            };
-            // Format as Socket.IO event frame: 42["event_name", payload]
-            ws.send(`42["audio_chunk", ${JSON.stringify(payload)}]`);
-            console.log("Streamed audio chunk to WebSocket");
+
+    else if (message.action === "keepalive") {
+        if (shouldStayConnected && activeSessionId && (!ws || ws.readyState === WebSocket.CLOSED)) {
+            connectWebSocket(serverUrl);
         }
     }
-    
+
+    else if (message.action === "mic_warning") {
+        console.warn("Offscreen mic warning:", message.error);
+    }
+
+    else if (message.action === "audio_chunk") {
+        restoreStateFromStorage().then(() => {
+            if (ws && ws.readyState === WebSocket.OPEN && activeSessionId) {
+                const payload = {
+                    session_id: activeSessionId,
+                    audio: message.chunk,
+                    chunk: message.chunk,
+                    speaker: currentSpeaker,
+                    industry: selectedIndustry
+                };
+                ws.send(`42["audio_chunk", ${JSON.stringify(payload)}]`);
+                console.log("Streamed mixed audio chunk to WebSocket");
+            }
+        });
+    }
+
     else if (message.action === "SPEAKER_CHANGE") {
         currentSpeaker = message.speaker || "Speaker 1";
+        chrome.storage.local.set({ currentSpeaker });
         console.log("Speaker changed to:", currentSpeaker);
     }
-    
+
     // Relay events to the dashboard page if it is open (for page bridge compatibility)
     else if (message.type && message.type.startsWith("VIBENOTE_")) {
         findDashboardTab((tabId) => {
@@ -102,43 +180,97 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 });
 
-// WebSocket Socket.IO handshake/connection manager
+function rejoinActiveRoom() {
+    if (ws && ws.readyState === WebSocket.OPEN && activeSessionId) {
+        ws.send(`42["join_room", {"meeting_id": "${activeSessionId}"}]`);
+        ws.send(`42["join_session", {"session_id": "${activeSessionId}"}]`);
+        console.log("Joined socket session room:", activeSessionId);
+    }
+}
+
+function scheduleReconnect() {
+    if (!shouldStayConnected || !activeSessionId || reconnectTimer) return;
+    const delayMs = Math.min(10000, 1000 * Math.pow(2, reconnectAttempts));
+    reconnectAttempts += 1;
+    console.log(`Scheduling WebSocket reconnect in ${delayMs}ms (attempt ${reconnectAttempts})...`);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (shouldStayConnected && activeSessionId) {
+            connectWebSocket(serverUrl);
+        }
+    }, delayMs);
+}
+
+// WebSocket Socket.IO handshake/connection manager (supports http/ws and https/wss)
 function connectWebSocket(url) {
     try {
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            return;
+        }
+
         const parsedUrl = new URL(url);
-        const host = parsedUrl.host;
-        const wsUrl = `ws://${host}/socket.io/?EIO=4&transport=websocket`;
-        
+        const wsProtocol = parsedUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+        const basePath = parsedUrl.pathname.replace(/\/+$/, '');
+        const wsUrl = `${wsProtocol}//${parsedUrl.host}${basePath}/socket.io/?EIO=4&transport=websocket`;
+
         console.log("Connecting WebSocket to:", wsUrl);
         ws = new WebSocket(wsUrl);
-        
+
         ws.onopen = () => {
             console.log("WebSocket connection established.");
+            reconnectAttempts = 0;
         };
-        
+
         ws.onmessage = (event) => {
             const data = event.data;
+            if (data === '2') {
+                // Engine.IO ping -> reply with pong so server never disconnects
+                ws.send('3');
+                return;
+            }
             if (data.startsWith('0')) {
-                // Engine.IO open packet, send Socket.IO connect packet (40)
+                // Engine.IO open packet -> send Socket.IO connect packet (40)
                 ws.send('40');
             } else if (data.startsWith('40')) {
-                // Socket.IO connected. Join the session room
-                if (activeSessionId) {
-                    ws.send(`42["join_session", {"session_id": "${activeSessionId}"}]`);
-                    console.log("Joined socket session room:", activeSessionId);
+                // Socket.IO connected -> join/rejoin the active session room
+                rejoinActiveRoom();
+            } else if (data.startsWith('42')) {
+                try {
+                    const [eventName, payload] = JSON.parse(data.slice(2));
+                    if (
+                        (eventName === 'session_ended' || eventName === 'final_report') &&
+                        payload &&
+                        (!activeSessionId || payload.session_id === activeSessionId || payload.meeting_id === activeSessionId)
+                    ) {
+                        console.log(`Received ${eventName} from server; stopping extension capture.`);
+                        stopCapture({ skipApiEnd: true });
+                    }
+                } catch (parseErr) {
+                    // Ignore non-JSON Socket.IO frames
                 }
             }
         };
-        
+
         ws.onerror = (err) => {
             console.error("WebSocket error:", err);
         };
-        
+
         ws.onclose = () => {
             console.log("WebSocket connection closed.");
+            ws = null;
+            if (shouldStayConnected && activeSessionId) {
+                scheduleReconnect();
+            }
         };
     } catch (e) {
         console.error("Failed to setup WebSocket:", e);
+        if (shouldStayConnected && activeSessionId) {
+            scheduleReconnect();
+        }
     }
 }
 
@@ -148,14 +280,14 @@ async function startOffscreenDocument(streamId) {
     if (hasDocument) {
         await chrome.offscreen.closeDocument();
     }
-    
+
     console.log("Creating offscreen document...");
     await chrome.offscreen.createDocument({
         url: 'offscreen.html',
         reasons: ['USER_MEDIA'],
-        justification: 'Capturing meeting tab audio to stream to transcription API'
+        justification: 'Capturing and mixing meeting tab audio and microphone to stream to transcription API'
     });
-    
+
     // Give document a brief moment to load then send start capture message
     setTimeout(() => {
         chrome.runtime.sendMessage({
@@ -166,46 +298,63 @@ async function startOffscreenDocument(streamId) {
 }
 
 // Stop all capture resources
-async function stopCapture() {
+async function stopCapture(options = {}) {
+    const { skipApiEnd = false } = options;
     console.log("Stopping capture session...");
-    
-    // Close offscreen document (which stops the MediaRecorder and stream)
+
+    shouldStayConnected = false;
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    chrome.alarms.clear(KEEPALIVE_ALARM);
+
+    const sessionToEnd = activeSessionId;
+    activeSessionId = null;
+    currentSpeaker = "Speaker 1";
+
+    await chrome.storage.local.set({
+        isCapturing: false,
+        statusText: 'Stopped',
+        activeSessionId: null
+    });
+
+    // Close offscreen document (which stops the MediaRecorder and streams)
     const hasDoc = await chrome.offscreen.hasDocument();
     if (hasDoc) {
-        chrome.runtime.sendMessage({ action: "stop_capture" });
+        try {
+            chrome.runtime.sendMessage({ action: "stop_capture" });
+        } catch (e) {}
         await chrome.offscreen.closeDocument();
     }
-    
-    // Close backend session
-    if (activeSessionId && serverUrl) {
+
+    // Close backend session unless already ended by the server/dashboard
+    if (!skipApiEnd && sessionToEnd && serverUrl) {
         try {
             await fetch(`${serverUrl}/api/end`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ session_id: activeSessionId })
+                body: JSON.stringify({ session_id: sessionToEnd })
             });
             console.log("Backend session closed successfully.");
         } catch (e) {
             console.error("Failed to close backend session:", e);
         }
     }
-    
+
     // Close WebSocket
     if (ws) {
         ws.close();
         ws = null;
     }
-    
-    activeSessionId = null;
-    currentSpeaker = "Speaker 1";
 }
 
 // Helper: search for dashboard page tab
 function findDashboardTab(callback) {
     chrome.tabs.query({}, (tabs) => {
-        const dashboardTab = tabs.find(t => 
-            t.url.includes("localhost") || 
-            t.title.toLowerCase().includes("vibenote")
+        const dashboardTab = tabs.find(t =>
+            (t.url && (t.url.includes("localhost") || t.url.includes("127.0.0.1"))) ||
+            (t.title && t.title.toLowerCase().includes("vibenote"))
         );
         if (dashboardTab) {
             callback(dashboardTab.id);

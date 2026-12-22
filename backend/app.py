@@ -8,7 +8,7 @@ import base64
 import tempfile
 import threading
 from datetime import datetime
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from flask_cors import CORS
 
@@ -26,8 +26,10 @@ from bot import bot_launcher
 import email_sender
 from database import db
 
+FRONTEND_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend"))
+
 # Create Flask app and configure SocketIO (threading mode so background threads can emit cleanly)
-app = Flask(__name__)
+app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
 app.config.from_object(Config)
 CORS(app, resources={r"/*": {"origins": "*"}})
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
@@ -51,6 +53,8 @@ class MeetingStateManager:
             "email": email,
             "mode": mode,
             "active": True,
+            "ended": False,
+            "final_report": None,
             "transcript": [],
             "emotions": [],
             "topics": [],
@@ -97,12 +101,26 @@ class MeetingStateManager:
                 if s.get("active"):
                     active_meetings.append({
                         "meeting_id": mid,
+                        "session_id": mid,
+                        "mode": s.get("mode", "extension"),
                         "platform": s.get("platform", "Unknown"),
                         "industry": s.get("industry", "Manufacturing"),
                         "transcript_count": len(s.get("transcript", [])),
                         "created_at": s.get("created_at")
                     })
             return active_meetings
+
+    def claim_end(self, meeting_id: str) -> tuple[bool, dict | None]:
+        """Atomically marks a session as ending. Returns (should_finalize, cached_final_report)."""
+        with self._lock:
+            state = self._meetings.get(meeting_id)
+            if not state:
+                return False, None
+            if state.get("ended"):
+                return False, state.get("final_report")
+            state["active"] = False
+            state["ended"] = True
+            return True, None
 
 
 # Single global instance
@@ -398,6 +416,12 @@ def process_uploaded_file(file_path, industry, meeting_id):
 # HTTP REST Endpoints
 
 @app.route('/', methods=['GET'])
+def serve_dashboard():
+    """Serve the VibeNote dashboard UI."""
+    return send_from_directory(FRONTEND_DIR, 'index.html')
+
+
+@app.route('/api/health', methods=['GET'])
 def health_status():
     """Health check / API status endpoint."""
     return jsonify({
@@ -409,6 +433,17 @@ def health_status():
             "gemini": gemini_client.get_gemini_configured(),
             "groq": gemini_client.get_groq_client() is not None
         }
+    })
+
+
+@app.route('/api/sessions/active', methods=['GET'])
+def api_active_sessions():
+    """Returns currently active sessions and the latest active extension-mode session."""
+    sessions = state_manager.get_all_active_details()
+    extension_session = next((s for s in reversed(sessions) if s.get("mode") == "extension"), None)
+    return jsonify({
+        "sessions": sessions,
+        "extension_session": extension_session,
     })
 
 
@@ -478,12 +513,19 @@ def api_join():
             t.start()
 
     db.save_meeting(meeting_id, platform, industry, email)
+    socketio.emit("session_started", {
+        "session_id": meeting_id,
+        "meeting_id": meeting_id,
+        "mode": mode,
+        "platform": platform,
+        "industry": industry,
+    })
     return jsonify({
         "status": "ready",
         "meeting_id": meeting_id,
         "platform": platform,
         "mode": mode,
-        "session_id": meeting_id  # for frontend app.js
+        "session_id": meeting_id
     })
 
 
@@ -537,7 +579,8 @@ def api_upload():
 def api_end():
     """
     POST /api/end
-    Drains queued live audio, sets active=False, builds full transcript, runs generate_summary if speech exists.
+    Idempotently drains queued live audio, sets active=False, builds full transcript,
+    runs generate_summary if speech exists, and broadcasts final_report/session_ended to the room.
     """
     data = request.get_json() or {}
     session_id = data.get('session_id') or data.get('meeting_id')
@@ -549,8 +592,23 @@ def api_end():
     if not state:
         return jsonify({"status": "error", "message": "Session not found"}), 404
 
-    # Set active=False so no new chunks are accepted, then drain already-queued chunks
-    state_manager.end(session_id)
+    should_finalize, cached_report = state_manager.claim_end(session_id)
+    if not should_finalize:
+        # Already finalized or currently finalizing — return cached report if available
+        if cached_report is not None:
+            return jsonify(cached_report)
+        return jsonify({
+            "status": "ended",
+            "session_id": session_id,
+            "meeting_id": session_id,
+            "message": "Session already ended",
+            "transcript": state.get("transcript", []),
+            "topics": [],
+            "emotions": get_emotions_chart_data(state.get("emotions", [])),
+            "summary": "",
+        })
+
+    # Drain already-queued chunks before reading transcript
     stop_session_worker(session_id)
 
     # Stop the headless meeting bot if one was launched
@@ -563,8 +621,7 @@ def api_end():
     # Honest empty report if no speech was detected — no LLM call, no fake summary, no email
     if not state["transcript"]:
         db.end_meeting(session_id)
-        print(f"Session {session_id} ended with no speech detected.", flush=True)
-        return jsonify({
+        empty_report = {
             "status": "no_speech",
             "message": "No speech detected",
             "session_id": session_id,
@@ -574,7 +631,12 @@ def api_end():
             "topics": [],
             "emotions": {},
             "summary": ""
-        })
+        }
+        state_manager.update(session_id, "final_report", empty_report)
+        socketio.emit("final_report", empty_report, room=session_id)
+        socketio.emit("session_ended", {"session_id": session_id, "meeting_id": session_id}, room=session_id)
+        print(f"Session {session_id} ended with no speech detected.", flush=True)
+        return jsonify(empty_report)
 
     # Build full transcript string
     full_text = " ".join([f"{item['speaker']}: {item['text']}" for item in state["transcript"]])
@@ -620,6 +682,9 @@ def api_end():
         "emotions": chart_emotions,
         "summary": summary_md
     }
+    state_manager.update(session_id, "final_report", final_report)
+    socketio.emit("final_report", final_report, room=session_id)
+    socketio.emit("session_ended", {"session_id": session_id, "meeting_id": session_id}, room=session_id)
 
     print(f"Session {session_id} finalized and ended.", flush=True)
     return jsonify(final_report)

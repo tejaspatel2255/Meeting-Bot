@@ -20,9 +20,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 2. Restore previous settings and state
     chrome.storage.local.get(['isCapturing', 'serverUrl', 'industry', 'statusText'], (res) => {
-        if (res.serverUrl) serverUrlInput.value = res.serverUrl;
+        if (res.serverUrl) {
+            serverUrlInput.value = res.serverUrl;
+            if (dashboardLink) dashboardLink.href = res.serverUrl;
+        }
         if (res.industry) industrySelect.value = res.industry;
-        
+
         if (res.isCapturing) {
             setUIState('Live');
         } else {
@@ -30,13 +33,48 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
+    // Keep popup UI synced when capture is stopped from the dashboard
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== 'local') return;
+        if (changes.isCapturing) {
+            setUIState(changes.isCapturing.newValue ? 'Live' : 'Stopped');
+        }
+    });
+
+    async function ensureMicrophonePermission() {
+        try {
+            if (navigator.permissions && navigator.permissions.query) {
+                const perm = await navigator.permissions.query({ name: 'microphone' });
+                if (perm.state === 'granted') {
+                    return true;
+                }
+            }
+        } catch (e) {
+            // Fall through to visible permission page check
+        }
+        const storage = await chrome.storage.local.get(['micPermissionGranted']);
+        if (storage.micPermissionGranted) {
+            return true;
+        }
+        // Offscreen documents cannot show permission prompts; open visible extension page first
+        chrome.tabs.create({ url: chrome.runtime.getURL('permission.html') });
+        return false;
+    }
+
     // 3. Listen for clicks
-    startBtn.addEventListener('click', () => {
+    startBtn.addEventListener('click', async () => {
         const serverUrl = serverUrlInput.value.trim();
         const industry = industrySelect.value;
 
         // Save preferences
         chrome.storage.local.set({ serverUrl, industry });
+        if (dashboardLink && serverUrl) dashboardLink.href = serverUrl;
+
+        const hasMicPerm = await ensureMicrophonePermission();
+        if (!hasMicPerm) {
+            setUIState('Stopped');
+            return;
+        }
 
         setUIState('Connecting');
 

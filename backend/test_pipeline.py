@@ -56,6 +56,74 @@ def test_cpu_only_and_socketio_threading():
     assert os.path.abspath(os.environ.get("TORCH_HOME", "")).startswith(expected_cache_root), "TORCH_HOME must stay inside project .cache"
 
 
+def test_frontend_served_and_health_endpoint():
+    import app as app_module
+
+    client = app_module.app.test_client()
+    res_root = client.get("/")
+    assert res_root.status_code == 200
+    html = res_root.get_data(as_text=True)
+    assert "VibeNote AI" in html
+    assert "/api/sessions/active" in html
+
+    res_health = client.get("/api/health")
+    assert res_health.status_code == 200
+    health = res_health.get_json()
+    assert health["status"] == "online"
+    assert health["engine"] == "Flask + Flask-SocketIO (threading)"
+
+
+def test_shared_active_sessions_and_idempotent_end():
+    from unittest.mock import patch
+    import app as app_module
+
+    client = app_module.app.test_client()
+
+    # Clear any active sessions first
+    for sid in list(app_module.state_manager.list_active()):
+        app_module.state_manager.end(sid)
+
+    # Mic session should NOT appear as extension_session
+    res_mic = client.post("/api/join", json={"url": "http://localhost", "mode": "mic", "industry": "manufacturing"})
+    assert res_mic.status_code == 200
+    mic_sid = res_mic.get_json()["session_id"]
+
+    active_1 = client.get("/api/sessions/active").get_json()
+    assert active_1["extension_session"] is None
+
+    # Extension session SHOULD appear as extension_session
+    res_ext = client.post("/api/join", json={"url": "https://meet.google.com/abc", "mode": "extension", "industry": "manufacturing"})
+    assert res_ext.status_code == 200
+    ext_sid = res_ext.get_json()["session_id"]
+
+    active_2 = client.get("/api/sessions/active").get_json()
+    assert active_2["extension_session"] is not None
+    assert active_2["extension_session"]["session_id"] == ext_sid
+    assert active_2["extension_session"]["mode"] == "extension"
+
+    # Add one speech line so summary runs once
+    app_module.state_manager.append(ext_sid, "transcript", {"speaker": "Speaker 1", "text": "Testing shared end.", "timestamp": "0:05", "emotion": "Neutral"})
+    app_module.state_manager.append(ext_sid, "emotions", "Neutral")
+
+    with patch.object(app_module.gemini_client, "generate_summary", return_value={
+        "summary": "Shared session summary.",
+        "key_topics": ["Testing"],
+        "decisions": [],
+        "action_items": [],
+        "emotional_insights": [],
+        "overall_sentiment": "Neutral",
+    }) as mock_sum, patch.object(app_module.gemini_client, "extract_topics", return_value=["Testing"]):
+        end_1 = client.post("/api/end", json={"session_id": ext_sid})
+        end_2 = client.post("/api/end", json={"session_id": ext_sid})
+        assert end_1.status_code == 200 and end_2.status_code == 200
+        assert end_1.get_json()["status"] == "success"
+        assert end_2.get_json() == end_1.get_json()
+        assert mock_sum.call_count == 1
+
+    # Clean up mic session
+    client.post("/api/end", json={"session_id": mic_sid})
+
+
 def test_join_mode_validation_and_bot_guard():
     from unittest.mock import patch
     import app as app_module
@@ -252,6 +320,8 @@ if __name__ == "__main__":
     
     tests = [
         ("CPU-only & SocketIO threading test", test_cpu_only_and_socketio_threading),
+        ("Frontend served at / & /api/health test", test_frontend_served_and_health_endpoint),
+        ("Shared active sessions & idempotent /api/end test", test_shared_active_sessions_and_idempotent_end),
         ("Join mode validation & bot guard test", test_join_mode_validation_and_bot_guard),
         ("Silent session no-fake-data test", test_silent_session_no_fake_data),
         ("Silent upload no-speech report test", test_silent_upload_emits_no_speech_report),

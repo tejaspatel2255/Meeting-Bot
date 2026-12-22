@@ -809,8 +809,11 @@
         const historyWorkspace = document.getElementById('historyWorkspace');
         const historyTableBody = document.getElementById('historyTableBody');
 
+        // Base URL: relative when served by Flask, localhost fallback only if opened via file://
+        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
+
         // Connect to Socket.IO backend
-        const socket = io('http://localhost:5000');
+        const socket = io(API_BASE || undefined);
 
         const statusDot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
@@ -830,13 +833,99 @@
         socket.on('connect', () => {
             console.log("Connected to VibeNote Socket Server!");
             statusDot.className = 'status-dot active';
-            statusText.textContent = "Connected";
+            if (isLiveActive && currentSessionId) {
+                socket.emit('join_room', { meeting_id: currentSessionId });
+                socket.emit('join_session', { session_id: currentSessionId });
+            } else {
+                statusText.textContent = "Connected";
+                syncActiveExtensionSession();
+            }
         });
 
         socket.on('disconnect', () => {
             console.log("Disconnected from VibeNote Socket Server!");
             statusDot.className = 'status-dot';
             statusText.textContent = "Disconnected";
+        });
+
+        async function attachToSharedSession(session) {
+            if (!session || (!session.session_id && !session.meeting_id)) return;
+            const sid = session.session_id || session.meeting_id;
+            if (currentSessionId === sid && isLiveActive) return;
+
+            resetDashboard();
+            currentSessionId = sid;
+            isLiveActive = true;
+            socket.emit('join_room', { meeting_id: currentSessionId });
+            socket.emit('join_session', { session_id: currentSessionId });
+
+            statusDot.className = 'status-dot active';
+            statusText.textContent = `Live (${session.platform || 'Chrome Extension'})`;
+            startLiveBtn.style.display = 'none';
+            uploadBtn.style.display = 'none';
+            endBtn.style.display = 'inline-flex';
+
+            // Backfill any lines already transcribed before dashboard joined
+            try {
+                const stateRes = await fetch(`${API_BASE}/api/state/${currentSessionId}`);
+                if (stateRes.ok) {
+                    const stateData = await stateRes.json();
+                    if (Array.isArray(stateData.transcript) && stateData.transcript.length > 0) {
+                        stateData.transcript.forEach(line => {
+                            appendTranscriptBubble(line);
+                            updateTimelineChartData(line);
+                        });
+                    }
+                    if (Array.isArray(stateData.topics) && stateData.topics.length > 0) {
+                        renderTopicCloud(stateData.topics);
+                    }
+                }
+            } catch (err) {
+                console.warn("Could not backfill active session state:", err);
+            }
+        }
+
+        async function syncActiveExtensionSession() {
+            if (isLiveActive || currentSessionId) return;
+            try {
+                const res = await fetch(`${API_BASE}/api/sessions/active`);
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data.extension_session) {
+                    console.log("Attaching dashboard to active extension session:", data.extension_session.session_id);
+                    await attachToSharedSession(data.extension_session);
+                }
+            } catch (err) {
+                console.warn("Failed to query active sessions:", err);
+            }
+        }
+
+        function resetLiveControls() {
+            stopMicCapture();
+            endBtn.disabled = false;
+            endBtn.style.display = 'none';
+            endBtn.innerHTML = `<i class="fa-solid fa-circle-stop"></i> End Meeting`;
+            startLiveBtn.style.display = 'inline-flex';
+            uploadBtn.style.display = 'inline-flex';
+
+            statusDot.className = socket.connected ? 'status-dot active' : 'status-dot';
+            statusText.textContent = socket.connected ? "Connected" : "Disconnected";
+            isLiveActive = false;
+            currentSessionId = null;
+        }
+
+        socket.on('session_started', (data) => {
+            if (data && data.mode === 'extension' && !isLiveActive && !currentSessionId) {
+                console.log("Extension started a shared session:", data.session_id);
+                attachToSharedSession(data);
+            }
+        });
+
+        socket.on('session_ended', (data) => {
+            if (data && currentSessionId && (data.session_id === currentSessionId || data.meeting_id === currentSessionId)) {
+                console.log("Shared session ended:", currentSessionId);
+                resetLiveControls();
+            }
         });
 
         // Real-Time Transcript Line Received
@@ -857,6 +946,14 @@
             console.log("Received final report compilation:", data);
             renderFinalReport(data);
             progressContainer.style.display = 'none';
+            if (isLiveActive) {
+                resetLiveControls();
+            }
+        });
+
+        // Bot Notification Events
+        socket.on('bot_notification', (data) => {
+            showToastNotification(data);
         });
 
         // Queue Backpressure Warning
@@ -864,6 +961,25 @@
             console.warn("Processing warning:", data);
             showWarningBanner(data.message || "Audio processing is behind.");
         });
+
+        function showToastNotification(data) {
+            let container = document.getElementById('toast-container');
+            if (!container) {
+                container = document.createElement('div');
+                container.id = 'toast-container';
+                container.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:10px;max-width:380px;';
+                document.body.appendChild(container);
+            }
+            const toast = document.createElement('div');
+            toast.style.cssText = 'background:rgba(30,41,59,0.92);border-left:4px solid #3b82f6;border-radius:6px;padding:12px 14px;color:#f1f5f9;font-size:13px;box-shadow:0 8px 20px rgba(0,0,0,0.35);';
+            if (data.type === 'error' || data.type === 'bot_abandoned') toast.style.borderLeftColor = '#ef4444';
+            else if (data.type === 'lobby_timeout') toast.style.borderLeftColor = '#eab308';
+            else if (data.type === 'admitted') toast.style.borderLeftColor = '#22c55e';
+            const title = data.title || 'VibeNote';
+            toast.innerHTML = `<strong style="display:block;margin-bottom:2px;">${title}</strong><span>${data.message || ''}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 8000);
+        }
 
         function showWarningBanner(message) {
             let banner = document.getElementById('processingWarningBanner');
@@ -953,24 +1069,24 @@
             
             // Create active meeting session on backend
             try {
-                const res = await fetch('http://localhost:5000/api/join', {
+                const res = await fetch(`${API_BASE}/api/join`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ url: meetingUrl, industry: industry, email: reportEmail, mode: mode })
                 });
                 const data = await res.json();
                 if (!res.ok || data.status === 'error') {
-                    alert(data.message || 'Failed to start session');
+                    showToastNotification({ type: 'error', title: 'Session Error', message: data.message || 'Failed to start session' });
                     return;
                 }
                 
                 if (data.meeting_id) {
+                    resetDashboard();
                     currentSessionId = data.meeting_id;
                     socket.emit('join_room', { meeting_id: currentSessionId });
                     socket.emit('join_session', { session_id: currentSessionId });
                     console.log("Session Joined:", currentSessionId, "mode:", mode);
                     
-                    resetDashboard();
                     isLiveActive = true;
                     statusDot.className = 'status-dot active';
                     statusText.textContent = `Live (${data.platform})`;
@@ -980,14 +1096,34 @@
                     endBtn.style.display = 'inline-flex';
                     
                     if (mode === 'mic') {
+                        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                            showToastNotification({ type: 'error', title: 'Microphone Unavailable', message: 'Microphone capture is not supported in this browser context.' });
+                            endBtn.click();
+                            return;
+                        }
                         try {
                             micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                             isMicCapturing = true;
                             startMicCaptureCycle();
                         } catch (micErr) {
                             console.error("Microphone access denied:", micErr);
-                            alert("Microphone permission is required for Microphone mode.");
-                            endBtn.click();
+                            const errMsg = micErr && (micErr.name === 'NotAllowedError' || micErr.name === 'PermissionDeniedError')
+                                ? 'Microphone permission was denied. Please allow microphone access in your browser settings and try again.'
+                                : micErr && micErr.name === 'NotFoundError'
+                                    ? 'No microphone device was found on this system.'
+                                    : `Could not access microphone: ${micErr.message || micErr}`;
+                            showToastNotification({ type: 'error', title: 'Microphone Error', message: errMsg });
+                            statusText.textContent = 'Microphone Denied';
+                            // End the empty backend session cleanly without showing a fake report
+                            const sidToClose = currentSessionId;
+                            resetLiveControls();
+                            if (sidToClose) {
+                                fetch(`${API_BASE}/api/end`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ session_id: sidToClose })
+                                }).catch(() => {});
+                            }
                         }
                     } else if (mode === 'extension') {
                         // Show modal instruction for Chrome extension
@@ -996,7 +1132,7 @@
                 }
             } catch (err) {
                 console.error("Failed to start session on backend:", err);
-                alert("Failed to connect to backend server.");
+                showToastNotification({ type: 'error', title: 'Connection Error', message: 'Failed to connect to backend server.' });
             }
         });
 
@@ -1014,7 +1150,7 @@
             endBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Finalizing...`;
             
             try {
-                const res = await fetch('http://localhost:5000/api/end', {
+                const res = await fetch(`${API_BASE}/api/end`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ session_id: currentSessionId })
@@ -1025,17 +1161,7 @@
             } catch (err) {
                 console.error("Failed to end session:", err);
             } finally {
-                // Reset button states
-                endBtn.disabled = false;
-                endBtn.style.display = 'none';
-                endBtn.innerHTML = `<i class="fa-solid fa-circle-stop"></i> End Meeting`;
-                startLiveBtn.style.display = 'inline-flex';
-                uploadBtn.style.display = 'inline-flex';
-                
-                statusDot.className = 'status-dot active';
-                statusText.textContent = "Connected";
-                isLiveActive = false;
-                currentSessionId = null;
+                resetLiveControls();
             }
         });
 
@@ -1058,7 +1184,7 @@
             progressContainer.style.display = 'block';
 
             try {
-                const res = await fetch('http://localhost:5000/api/upload', {
+                const res = await fetch(`${API_BASE}/api/upload`, {
                     method: 'POST',
                     body: formData
                 });
@@ -1446,7 +1572,7 @@
                 </tr>
             `;
             try {
-                const res = await fetch('http://localhost:5000/api/history');
+                const res = await fetch(`${API_BASE}/api/history`);
                 const meetings = await res.json();
                 
                 if (meetings.length === 0) {
@@ -1539,8 +1665,8 @@
 
             try {
                 const [summaryRes, transcriptRes] = await Promise.all([
-                    fetch(`http://localhost:5000/api/meeting/${meetingId}/summary`),
-                    fetch(`http://localhost:5000/api/meeting/${meetingId}/transcript`)
+                    fetch(`${API_BASE}/api/meeting/${meetingId}/summary`),
+                    fetch(`${API_BASE}/api/meeting/${meetingId}/transcript`)
                 ]);
                 
                 const summaryData = await summaryRes.json();

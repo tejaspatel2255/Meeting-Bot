@@ -1,12 +1,42 @@
 // VibeNote Offscreen Document Script
-// Handles WebRTC stream capture and 5-second complete WebM recording cycles.
+// Mixes meeting tab audio + microphone via Web Audio and records 5-second complete WebM cycles.
 
 let mediaRecorder = null;
-let audioStream = null;
+let tabStream = null;
+let micStream = null;
+let recordingStream = null;
 let audioContext = null;
 let cycleTimer = null;
+let keepaliveTimer = null;
 let isCapturing = false;
 const CHUNK_INTERVAL_MS = 5000;
+
+function cleanupMediaResources() {
+    if (cycleTimer) {
+        clearTimeout(cycleTimer);
+        cycleTimer = null;
+    }
+    if (keepaliveTimer) {
+        clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+    }
+    if (tabStream) {
+        tabStream.getTracks().forEach(track => track.stop());
+        tabStream = null;
+    }
+    if (micStream) {
+        micStream.getTracks().forEach(track => track.stop());
+        micStream = null;
+    }
+    if (recordingStream) {
+        recordingStream.getTracks().forEach(track => track.stop());
+        recordingStream = null;
+    }
+    if (audioContext) {
+        audioContext.close().catch(() => {});
+        audioContext = null;
+    }
+}
 
 function sendCompleteWebmBlob(chunks) {
     if (!chunks || chunks.length === 0) return;
@@ -28,9 +58,9 @@ function sendCompleteWebmBlob(chunks) {
 }
 
 function startRecordingCycle() {
-    if (!isCapturing || !audioStream) return;
+    if (!isCapturing || !recordingStream) return;
 
-    const recorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
+    const recorder = new MediaRecorder(recordingStream, { mimeType: 'audio/webm' });
     const chunks = [];
     mediaRecorder = recorder;
 
@@ -42,13 +72,8 @@ function startRecordingCycle() {
 
     recorder.onstop = () => {
         sendCompleteWebmBlob(chunks);
-        if (!isCapturing && audioStream) {
-            audioStream.getTracks().forEach(track => track.stop());
-            audioStream = null;
-            if (audioContext) {
-                audioContext.close().catch(() => {});
-                audioContext = null;
-            }
+        if (!isCapturing) {
+            cleanupMediaResources();
         }
     };
 
@@ -78,23 +103,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
             },
             video: false
-        }).then((stream) => {
-            audioStream = stream;
-            isCapturing = true;
+        }).then(async (capturedTabStream) => {
+            tabStream = capturedTabStream;
 
-            // Maintain loopback so user can still hear their tab audio
+            // Capture user's microphone (permission must have been granted from visible extension page)
             try {
-                audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                const source = audioContext.createMediaStreamSource(stream);
-                source.connect(audioContext.destination);
-            } catch (err) {
-                console.error("Audio Context Loopback failed:", err);
+                micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            } catch (micErr) {
+                micStream = null;
+                console.warn("Microphone capture unavailable in offscreen; capturing tab audio only:", micErr);
+                chrome.runtime.sendMessage({
+                    action: "mic_warning",
+                    error: micErr && micErr.message ? micErr.message : String(micErr)
+                });
             }
 
+            isCapturing = true;
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const mixedDestination = audioContext.createMediaStreamDestination();
+
+            // Tab audio: keep audible to user AND record into mixed stream
+            const tabSource = audioContext.createMediaStreamSource(tabStream);
+            tabSource.connect(audioContext.destination);
+            tabSource.connect(mixedDestination);
+
+            // Mic audio: record into mixed stream ONLY (never play my mic back to me)
+            if (micStream) {
+                const micSource = audioContext.createMediaStreamSource(micStream);
+                micSource.connect(mixedDestination);
+            }
+
+            recordingStream = mixedDestination.stream;
             startRecordingCycle();
-            console.log("MediaRecorder 5-second WebM cycle started on tab stream.");
+
+            // Periodic heartbeat keeps MV3 service worker awake during long meetings
+            keepaliveTimer = setInterval(() => {
+                if (isCapturing) {
+                    chrome.runtime.sendMessage({ action: "keepalive" }).catch(() => {});
+                }
+            }, 20000);
+
+            console.log("MediaRecorder 5-second WebM cycle started (tab + mic mixed).");
         }).catch((err) => {
             console.error("navigator.mediaDevices.getUserMedia failed in offscreen:", err);
+            cleanupMediaResources();
         });
     }
 
@@ -104,17 +156,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             clearTimeout(cycleTimer);
             cycleTimer = null;
         }
+        if (keepaliveTimer) {
+            clearInterval(keepaliveTimer);
+            keepaliveTimer = null;
+        }
         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
             mediaRecorder.stop();
         } else {
-            if (audioStream) {
-                audioStream.getTracks().forEach(track => track.stop());
-                audioStream = null;
-            }
-            if (audioContext) {
-                audioContext.close().catch(() => {});
-                audioContext = null;
-            }
+            cleanupMediaResources();
         }
         console.log("MediaRecorder and streams stopped.");
     }
