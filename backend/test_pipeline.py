@@ -51,6 +51,9 @@ def test_cpu_only_and_socketio_threading():
     assert torch.version.cuda is None, "torch.version.cuda must be None"
     assert app_module.socketio.async_mode == "threading", f"Expected async_mode='threading', got {app_module.socketio.async_mode}"
     assert not hasattr(app_module, "INDUSTRY_DATA"), "INDUSTRY_DATA fake fallback must be deleted"
+    expected_cache_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
+    assert os.path.abspath(os.environ.get("HF_HOME", "")).startswith(expected_cache_root), "HF_HOME must stay inside project .cache"
+    assert os.path.abspath(os.environ.get("TORCH_HOME", "")).startswith(expected_cache_root), "TORCH_HOME must stay inside project .cache"
 
 
 def test_join_mode_validation_and_bot_guard():

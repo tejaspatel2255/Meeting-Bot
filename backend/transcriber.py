@@ -7,10 +7,10 @@ import av
 import numpy as np
 import soundfile as sf
 import scipy.signal
-import torch
-from faster_whisper import WhisperModel
 
 from config import Config
+import torch
+from faster_whisper import WhisperModel
 from vad import contains_speech
 
 # Limit PyTorch CPU threads so the web server stays responsive

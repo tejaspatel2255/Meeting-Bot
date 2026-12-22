@@ -110,6 +110,10 @@ WHISPER_LIVE_MODEL=tiny
 WHISPER_UPLOAD_MODEL=base
 WHISPER_CPU_THREADS=4
 QUEUE_BEHIND_THRESHOLD=2
+
+# Local Model Cache Paths (defaults to backend/.cache inside project folder on D: drive)
+HF_HOME=./.cache/huggingface
+TORCH_HOME=./.cache/torch
 ```
 > [!IMPORTANT]
 > The Hugging Face Token (`HF_TOKEN`) is required to authorize the Pyannote speaker diarization models. Make sure you accept the repository terms at [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1).

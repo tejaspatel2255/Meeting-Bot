@@ -1,7 +1,9 @@
-import threading
-import torch
-import numpy as np
 import sys
+import threading
+import numpy as np
+
+from config import Config  # noqa: F401 — ensures TORCH_HOME points to D: drive before importing torch
+import torch
 
 # Load silero-vad model once at module level (CPU)
 # Prefer ONNX runtime on CPU (works cleanly on PyTorch 2.16+ where torch.jit.load is unavailable)

@@ -1,9 +1,9 @@
 import os
 import sys
-import torch
-from pyannote.audio import Pipeline
 
 from config import Config
+import torch
+from pyannote.audio import Pipeline
 
 # Module-level cache for the Pyannote Diarization pipeline
 _pipeline = None

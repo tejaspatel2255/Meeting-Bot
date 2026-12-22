@@ -1,6 +1,19 @@
 import os
 from dotenv import load_dotenv
 
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+_CACHE_DIR = os.path.join(_BACKEND_DIR, ".cache")
+_HF_CACHE_DIR = os.path.join(_CACHE_DIR, "huggingface")
+_TORCH_CACHE_DIR = os.path.join(_CACHE_DIR, "torch")
+
+# Keep all model downloads and caches inside D:\Projects\Meeting-Bot\backend\.cache (never C:\Users\<user>\.cache)
+os.environ.setdefault("HF_HOME", _HF_CACHE_DIR)
+os.environ.setdefault("HF_HUB_CACHE", os.path.join(_HF_CACHE_DIR, "hub"))
+os.environ.setdefault("TORCH_HOME", _TORCH_CACHE_DIR)
+os.environ.setdefault("XDG_CACHE_HOME", _CACHE_DIR)
+os.makedirs(os.environ["HF_HUB_CACHE"], exist_ok=True)
+os.makedirs(os.environ["TORCH_HOME"], exist_ok=True)
+
 # Load environment variables from .env file
 load_dotenv()
 
