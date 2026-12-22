@@ -7,7 +7,7 @@ import queue
 import base64
 import tempfile
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from flask import Flask, request, jsonify, send_from_directory
 from flask_login import (
     LoginManager,
@@ -87,6 +87,8 @@ def unauthorized_api():
     return jsonify({"status": "error", "message": "Authentication required."}), 401
 
 VALID_JOIN_MODES = ("extension", "mic", "bot")
+VALID_SPEAKER_ROLES = ("Sales", "Client", "Other")
+TOPIC_UPDATE_INTERVAL = 3
 
 # Create upload folder if it doesn't exist
 os.makedirs(Config.UPLOAD_FOLDER, exist_ok=True)
@@ -111,10 +113,12 @@ class MeetingStateManager:
             "transcript": [],
             "emotions": [],
             "topics": [],
+            "speaker_roles": {},
+            "suggested_roles": {},
             "has_real_speech": False,
             "start_time": time.time(),
             "platform": None,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": datetime.now(timezone.utc).isoformat()
         }
         with self._lock:
             self._meetings[meeting_id] = state
@@ -194,6 +198,68 @@ _upload_worker_started = False
 _upload_lock = threading.Lock()
 
 
+def compute_speaker_stats(
+    transcript: list[dict],
+    speaker_roles: dict | None = None,
+    suggested_roles: dict | None = None,
+) -> list[dict]:
+    """Computes talk time, line count, share %, emotion trend, and role per speaker."""
+    if not transcript:
+        return []
+
+    roles = speaker_roles or {}
+    suggestions = suggested_roles or {}
+    stats_map: dict[str, dict] = {}
+    order: list[str] = []
+
+    for line in transcript:
+        spk = (line.get("speaker") or "Unknown").strip() or "Unknown"
+        if spk not in stats_map:
+            order.append(spk)
+            stats_map[spk] = {
+                "speaker": spk,
+                "line_count": 0,
+                "talk_time_sec": 0.0,
+                "emotion_counts": {},
+                "emotion_trend": [],
+            }
+        entry = stats_map[spk]
+        entry["line_count"] += 1
+        dur = float(line.get("duration_sec") or 0.0)
+        entry["talk_time_sec"] += dur if dur > 0 else 5.0
+        emo = line.get("emotion") or "Neutral"
+        entry["emotion_counts"][emo] = entry["emotion_counts"].get(emo, 0) + 1
+        entry["emotion_trend"].append(emo)
+
+    total_talk = sum(s["talk_time_sec"] for s in stats_map.values())
+    total_lines = sum(s["line_count"] for s in stats_map.values())
+
+    result = []
+    for spk in order:
+        s = stats_map[spk]
+        if total_talk > 0:
+            share_pct = round((s["talk_time_sec"] / total_talk) * 100, 1)
+        elif total_lines > 0:
+            share_pct = round((s["line_count"] / total_lines) * 100, 1)
+        else:
+            share_pct = 0.0
+
+        dominant_emo = max(s["emotion_counts"], key=s["emotion_counts"].get) if s["emotion_counts"] else "Neutral"
+        suggested = suggestions.get(spk, "Other")
+        role = roles.get(spk) or suggested
+        result.append({
+            "speaker": spk,
+            "role": role,
+            "suggested_role": suggested,
+            "line_count": s["line_count"],
+            "talk_time_sec": round(s["talk_time_sec"], 1),
+            "share_pct": share_pct,
+            "dominant_emotion": dominant_emo,
+            "emotion_trend": s["emotion_trend"][-10:],
+        })
+    return result
+
+
 def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker") -> dict | None:
     """
     Shared audio processing pipeline for mic, extension, and meeting bot audio:
@@ -223,6 +289,7 @@ def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker")
         "speaker": speaker,
         "text": real_text,
         "timestamp": timestamp,
+        "duration_sec": 5.0,
         "emotion": emotion,
         "insight": insight,
         "jargon_terms": jargon_terms,
@@ -241,7 +308,19 @@ def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker")
     chart_emotions = get_emotions_chart_data(updated_state["emotions"])
     socketio.emit("live_emotions", chart_emotions, room=session_id)
 
-    if len(updated_state["transcript"]) % 10 == 0:
+    speaker_stats = compute_speaker_stats(
+        updated_state["transcript"],
+        updated_state.get("speaker_roles"),
+        updated_state.get("suggested_roles"),
+    )
+    socketio.emit("speaker_stats_update", {
+        "meeting_id": session_id,
+        "speaker_stats": speaker_stats,
+        "speaker_roles": updated_state.get("speaker_roles", {}),
+    }, room=session_id)
+
+    line_count = len(updated_state["transcript"])
+    if line_count == 1 or line_count % TOPIC_UPDATE_INTERVAL == 0:
         transcript_so_far = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
         raw_topics = gemini_client.extract_topics(transcript_so_far)
         state_manager.update(session_id, "topics", raw_topics)
@@ -358,6 +437,83 @@ def format_summary_markdown(summary_data):
         
     return summary_md
 
+def _finalize_and_compile_report(
+    meeting_id: str,
+    industry: str,
+    diarization_error: str | None = None,
+) -> dict:
+    """Shared final report compiler used by both /api/end and upload completion."""
+    updated_state = state_manager.get(meeting_id)
+    transcript = updated_state.get("transcript", [])
+    emotions = updated_state.get("emotions", [])
+    full_text = " ".join([f"{l['speaker']}: {l['text']}" for l in transcript])
+
+    if not updated_state.get("topics"):
+        raw_topics = gemini_client.extract_topics(full_text)
+        state_manager.update(meeting_id, "topics", raw_topics)
+
+    emotions_count = {}
+    for emo in emotions:
+        emotions_count[emo] = emotions_count.get(emo, 0) + 1
+    emotions_list = [{"emotion": k, "count": v} for k, v in emotions_count.items()]
+
+    summary_res = gemini_client.generate_summary(full_text, emotions_list, industry)
+    if not summary_res.get("key_topics") and updated_state.get("topics"):
+        summary_res["key_topics"] = list(updated_state["topics"])
+
+    suggested_roles = gemini_client.suggest_speaker_roles(transcript, industry)
+    if suggested_roles:
+        state_manager.update(meeting_id, "suggested_roles", suggested_roles)
+
+    existing_roles = dict(updated_state.get("speaker_roles") or db.get_speaker_roles(meeting_id) or {})
+    merged_roles = dict(suggested_roles)
+    merged_roles.update(existing_roles)
+    if merged_roles:
+        state_manager.update(meeting_id, "speaker_roles", merged_roles)
+        db.update_speaker_roles(meeting_id, merged_roles)
+
+    speaker_stats = compute_speaker_stats(transcript, merged_roles, suggested_roles)
+    summary_res["speaker_stats"] = speaker_stats
+
+    db.save_summary(meeting_id, summary_res)
+    updated_state = state_manager.get(meeting_id)
+    chart_emotions = get_emotions_chart_data(updated_state["emotions"])
+    formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(updated_state["topics"])]
+
+    email_to = updated_state.get("email")
+    if email_to:
+        email_thread = threading.Thread(
+            target=email_sender.send_meeting_report,
+            args=(email_to, summary_res, meeting_id)
+        )
+        email_thread.daemon = True
+        email_thread.start()
+
+    report_payload = {
+        "status": "success",
+        "session_id": meeting_id,
+        "meeting_id": meeting_id,
+        "industry": industry,
+        "transcript": transcript,
+        "topics": formatted_topics,
+        "emotions": chart_emotions,
+        "summary": summary_res.get("summary", ""),
+        "key_topics": summary_res.get("key_topics", []),
+        "decisions": summary_res.get("decisions", []),
+        "action_items": summary_res.get("action_items", []),
+        "emotional_insights": summary_res.get("emotional_insights", []),
+        "overall_sentiment": summary_res.get("overall_sentiment", "Neutral"),
+        "speaker_stats": speaker_stats,
+        "speaker_roles": merged_roles,
+        "report": summary_res,
+    }
+    if diarization_error:
+        report_payload["diarization_warning"] = diarization_error
+
+    state_manager.update(meeting_id, "final_report", report_payload)
+    return report_payload
+
+
 # Background Worker Thread for batch audio processing
 def process_uploaded_file(file_path, industry, meeting_id):
     try:
@@ -374,20 +530,23 @@ def process_uploaded_file(file_path, industry, meeting_id):
                 socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "diarization_warning", "message": diarization_error}, room=meeting_id)
 
         aligned_segments = assign_speakers(whisper_segments, diarization_intervals, diarization_error=diarization_error)
-        
+
         segments = []
         for seg in aligned_segments:
             text = (seg.get("text") or "").strip()
             if not text:
                 continue
-            start_sec = int(seg.get("start", 0.0))
+            start_f = float(seg.get("start", 0.0))
+            end_f = float(seg.get("end", start_f))
+            start_sec = int(start_f)
             min_part = start_sec // 60
             sec_part = start_sec % 60
             timestamp = f"{min_part}:{sec_part:02d}"
             segments.append({
                 "speaker": seg.get("speaker", "Unknown"),
                 "text": text,
-                "timestamp": timestamp
+                "timestamp": timestamp,
+                "duration_sec": max(0.0, end_f - start_f),
             })
 
         # Honest empty report if no speech was detected
@@ -402,7 +561,13 @@ def process_uploaded_file(file_path, industry, meeting_id):
                 "transcript": [],
                 "topics": [],
                 "emotions": {},
-                "summary": ""
+                "summary": "",
+                "key_topics": [],
+                "decisions": [],
+                "action_items": [],
+                "emotional_insights": [],
+                "overall_sentiment": "Neutral",
+                "speaker_stats": [],
             }, room=meeting_id)
             return
 
@@ -411,7 +576,6 @@ def process_uploaded_file(file_path, industry, meeting_id):
 
         # 2. For each segment: runs analyze_line + scan_for_jargon
         for idx, seg in enumerate(segments):
-            # Guard check if meeting has been reset or stopped in the meantime
             state = state_manager.get(meeting_id)
             if not state or not state["active"]:
                 print(f"[Thread] Session {meeting_id} is no longer active. Aborting file processing.", flush=True)
@@ -420,91 +584,69 @@ def process_uploaded_file(file_path, industry, meeting_id):
             text = seg["text"]
             speaker = seg["speaker"]
             timestamp = seg["timestamp"]
-            
-            # analyze_line internally performs fallback scan_for_jargon matching
+            duration_sec = seg["duration_sec"]
+
             analysis = gemini_client.analyze_line(text, speaker, industry)
             emotion = analysis.get("emotion", "Neutral")
             insight = analysis.get("insight", "")
             jargon_terms = analysis.get("jargon_terms", [])
-            
+
             state_manager.append(meeting_id, "emotions", emotion)
-            
+
             line_data = {
                 "speaker": speaker,
                 "text": text,
                 "timestamp": timestamp,
+                "duration_sec": duration_sec,
                 "emotion": emotion,
                 "insight": insight,
                 "jargon_terms": jargon_terms
             }
             state_manager.append(meeting_id, "transcript", line_data)
             db.save_transcript_line(meeting_id, line_data)
-            
-            # Emit live updates via SocketIO
+
             socketio.emit("transcript_line", line_data, room=meeting_id)
             socketio.emit("live_transcript", {"speaker": speaker, "text": text, "timestamp": timestamp}, room=meeting_id)
-            
+
             updated_state = state_manager.get(meeting_id)
             if updated_state:
                 chart_emotions = get_emotions_chart_data(updated_state["emotions"])
                 socketio.emit("live_emotions", chart_emotions, room=meeting_id)
-            
-            # 3. Every 10 segments: runs extract_topics
-            if (idx + 1) % 10 == 0:
+                speaker_stats = compute_speaker_stats(updated_state["transcript"], updated_state.get("speaker_roles"))
+                socketio.emit("speaker_stats_update", {
+                    "meeting_id": meeting_id,
+                    "speaker_stats": speaker_stats,
+                    "speaker_roles": updated_state.get("speaker_roles", {}),
+                }, room=meeting_id)
+
+            # Update topics every 3 segments instead of every 10
+            if (idx + 1) == 1 or (idx + 1) % TOPIC_UPDATE_INTERVAL == 0:
                 updated_state = state_manager.get(meeting_id)
                 if updated_state:
                     transcript_so_far = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
                     raw_topics = gemini_client.extract_topics(transcript_so_far)
                     state_manager.update(meeting_id, "topics", raw_topics)
-                    
+
                     socketio.emit("topics_update", raw_topics, room=meeting_id)
                     formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)]
                     socketio.emit("live_topics", formatted_topics, room=meeting_id)
-                
-            time.sleep(0.5)  # slight throttle to create sliding live stream effect
-            
-        # Final extraction of topics if not extracted
-        updated_state = state_manager.get(meeting_id)
-        if updated_state and (not updated_state["topics"] or len(segments) % 10 != 0):
-            transcript_so_far = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
-            raw_topics = gemini_client.extract_topics(transcript_so_far)
-            state_manager.update(meeting_id, "topics", raw_topics)
-            
-            socketio.emit("topics_update", raw_topics, room=meeting_id)
-            formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)]
-            socketio.emit("live_topics", formatted_topics, room=meeting_id)
 
-        # Generate full meeting summary
         updated_state = state_manager.get(meeting_id)
         if updated_state:
-            full_text = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
-            emotions_count = {}
-            for emo in updated_state["emotions"]:
-                emotions_count[emo] = emotions_count.get(emo, 0) + 1
-            emotions_list = [{"emotion": k, "count": v} for k, v in emotions_count.items()]
-            
-            summary_res = gemini_client.generate_summary(full_text, emotions_list, industry)
-            db.save_summary(meeting_id, summary_res)
-            summary_md = format_summary_markdown(summary_res)
-            
-            chart_emotions = get_emotions_chart_data(updated_state["emotions"])
-            formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(updated_state["topics"])]
-            
-            # Emit final report completed event to room
-            report_payload = {
-                "status": "success",
-                "industry": industry,
-                "transcript": updated_state["transcript"],
-                "topics": formatted_topics,
-                "emotions": chart_emotions,
-                "summary": summary_md
-            }
-            if diarization_error:
-                report_payload["diarization_warning"] = diarization_error
+            if not updated_state["topics"] or len(segments) % TOPIC_UPDATE_INTERVAL != 0:
+                transcript_so_far = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
+                raw_topics = gemini_client.extract_topics(transcript_so_far)
+                state_manager.update(meeting_id, "topics", raw_topics)
+
+                socketio.emit("topics_update", raw_topics, room=meeting_id)
+                formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)]
+                socketio.emit("live_topics", formatted_topics, room=meeting_id)
+
+            report_payload = _finalize_and_compile_report(meeting_id, industry, diarization_error=diarization_error)
+            state_manager.end(meeting_id)
 
             socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "complete", "message": "Processing complete."}, room=meeting_id)
             socketio.emit("final_report", report_payload, room=meeting_id)
-            
             print(f"[Thread] Finished processing. Emitted final compiled report for room {meeting_id}.", flush=True)
 
     except Exception as e:
@@ -858,7 +1000,13 @@ def api_end():
             "transcript": [],
             "topics": [],
             "emotions": {},
-            "summary": ""
+            "summary": "",
+            "key_topics": [],
+            "decisions": [],
+            "action_items": [],
+            "emotional_insights": [],
+            "overall_sentiment": "Neutral",
+            "speaker_stats": [],
         }
         state_manager.update(session_id, "final_report", empty_report)
         socketio.emit("final_report", empty_report, room=session_id)
@@ -866,51 +1014,7 @@ def api_end():
         print(f"Session {session_id} ended with no speech detected.", flush=True)
         return jsonify(empty_report)
 
-    # Build full transcript string
-    full_text = " ".join([f"{item['speaker']}: {item['text']}" for item in state["transcript"]])
-
-    # Aggregate emotions to a list
-    emotions_count = {}
-    for emo in state["emotions"]:
-        emotions_count[emo] = emotions_count.get(emo, 0) + 1
-    emotions_list = [{"emotion": k, "count": v} for k, v in emotions_count.items()]
-
-    # Run generate_summary
-    summary_res = gemini_client.generate_summary(full_text, emotions_list, industry)
-    summary_md = format_summary_markdown(summary_res)
-
-    # Run extract_topics if topics list is empty
-    if not state["topics"]:
-        raw_topics = gemini_client.extract_topics(full_text)
-        state_manager.update(session_id, "topics", raw_topics)
-
-    # Save summary to DB
-    db.save_summary(session_id, summary_res)
-    updated_state = state_manager.get(session_id)
-    chart_emotions = get_emotions_chart_data(updated_state["emotions"])
-    formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(updated_state["topics"])]
-
-    # Send email summary in background if email is configured
-    email_to = updated_state.get("email")
-    if email_to:
-        email_thread = threading.Thread(
-            target=email_sender.send_meeting_report,
-            args=(email_to, summary_res, session_id)
-        )
-        email_thread.daemon = True
-        email_thread.start()
-
-    final_report = {
-        "status": "success",
-        "session_id": session_id,
-        "meeting_id": session_id,
-        "industry": industry,
-        "transcript": updated_state["transcript"],
-        "topics": formatted_topics,
-        "emotions": chart_emotions,
-        "summary": summary_md
-    }
-    state_manager.update(session_id, "final_report", final_report)
+    final_report = _finalize_and_compile_report(session_id, industry)
     socketio.emit("final_report", final_report, room=session_id)
     socketio.emit("session_ended", {"session_id": session_id, "meeting_id": session_id}, room=session_id)
 
@@ -968,7 +1072,100 @@ def api_meeting_summary(meeting_id):
         return jsonify({"status": "error", "message": "Meeting not found"}), 404
     if not owned:
         return jsonify({"status": "error", "message": "Forbidden"}), 403
-    return jsonify(db.get_summary(meeting_id))
+    summary_data = db.get_summary(meeting_id)
+    if not summary_data:
+        return jsonify(None)
+    roles = db.get_speaker_roles(meeting_id)
+    transcript = db.get_transcript(meeting_id)
+    summary_data["speaker_roles"] = roles
+    if transcript:
+        summary_data["speaker_stats"] = compute_speaker_stats(transcript, roles)
+    return jsonify(summary_data)
+
+
+@app.route('/api/meeting/<meeting_id>/roles', methods=['POST'])
+@login_required
+def api_update_speaker_roles(meeting_id):
+    exists, owned = _user_owns_meeting(meeting_id, current_user.id)
+    if not exists:
+        return jsonify({"status": "error", "message": "Meeting not found"}), 404
+    if not owned:
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
+
+    data = request.get_json() or {}
+    incoming = data.get("roles")
+    if not isinstance(incoming, dict):
+        return jsonify({"status": "error", "message": "Invalid roles payload."}), 400
+
+    clean_roles = {}
+    for spk, role in incoming.items():
+        role_str = str(role).strip().title()
+        if role_str not in VALID_SPEAKER_ROLES:
+            return jsonify({"status": "error", "message": f"Invalid role '{role}'. Must be Sales, Client, or Other."}), 400
+        clean_roles[str(spk)] = role_str
+
+    db.update_speaker_roles(meeting_id, clean_roles)
+    state = state_manager.get(meeting_id)
+    if state is not None:
+        state_manager.update(meeting_id, "speaker_roles", clean_roles)
+        transcript = state.get("transcript", [])
+        suggested = state.get("suggested_roles", {})
+    else:
+        transcript = db.get_transcript(meeting_id)
+        suggested = {}
+
+    stats = compute_speaker_stats(transcript, clean_roles, suggested)
+    existing_summary = db.get_summary(meeting_id)
+    if existing_summary:
+        existing_summary["speaker_stats"] = stats
+        db.save_summary(meeting_id, existing_summary)
+
+    socketio.emit("speaker_stats_update", {
+        "meeting_id": meeting_id,
+        "speaker_stats": stats,
+        "speaker_roles": clean_roles,
+    }, room=meeting_id)
+
+    return jsonify({"status": "success", "speaker_roles": clean_roles, "speaker_stats": stats})
+
+
+@app.route('/api/meeting/<meeting_id>/roles/suggest', methods=['POST'])
+@login_required
+def api_suggest_speaker_roles(meeting_id):
+    exists, owned = _user_owns_meeting(meeting_id, current_user.id)
+    if not exists:
+        return jsonify({"status": "error", "message": "Meeting not found"}), 404
+    if not owned:
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
+
+    state = state_manager.get(meeting_id)
+    if state is not None:
+        transcript = state.get("transcript", [])
+        industry = state.get("industry", "manufacturing")
+        existing_roles = dict(state.get("speaker_roles") or {})
+    else:
+        meeting_row = db.get_meeting(meeting_id) or {}
+        transcript = db.get_transcript(meeting_id)
+        industry = meeting_row.get("industry", "manufacturing")
+        existing_roles = db.get_speaker_roles(meeting_id)
+
+    suggested = gemini_client.suggest_speaker_roles(transcript, industry)
+    merged = dict(suggested)
+    merged.update(existing_roles)
+
+    db.update_speaker_roles(meeting_id, merged)
+    if state is not None:
+        state_manager.update(meeting_id, "suggested_roles", suggested)
+        state_manager.update(meeting_id, "speaker_roles", merged)
+
+    stats = compute_speaker_stats(transcript, merged, suggested)
+    socketio.emit("speaker_stats_update", {
+        "meeting_id": meeting_id,
+        "speaker_stats": stats,
+        "speaker_roles": merged,
+    }, room=meeting_id)
+
+    return jsonify({"status": "success", "suggested_roles": suggested, "speaker_roles": merged, "speaker_stats": stats})
 
 
 @app.route('/api/bot/status/<meeting_id>', methods=['GET'])

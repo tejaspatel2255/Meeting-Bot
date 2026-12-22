@@ -667,39 +667,67 @@
                 </div>
             </div>
 
+            <!-- Analytics Row: Speaker Breakdown & Roles + Line Insights -->
+            <div class="main-grid" style="margin-top: 20px;">
+                <div class="panel" id="speakersPanel">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px;">
+                        <h2 class="panel-title" style="margin: 0;"><i class="fa-solid fa-users"></i> Speaker Breakdown &amp; Roles</h2>
+                        <button class="btn btn-secondary" id="suggestRolesBtn" type="button" style="padding: 5px 10px; font-size: 11.5px; display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i> Suggest Roles</button>
+                    </div>
+                    <div id="speakersTableContainer" style="overflow-x: auto;">
+                        <div class="empty-placeholder" id="speakersPlaceholder" style="min-height: 110px;">
+                            <i class="fa-solid fa-user-group"></i>
+                            <span>Speaker stats and roles will appear once dialogue begins...</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel" id="insightsPanel">
+                    <h2 class="panel-title"><i class="fa-solid fa-lightbulb"></i> Live Key Insights</h2>
+                    <div class="transcript-feed" id="insightsFeed" style="height: 220px;">
+                        <div class="empty-placeholder" id="insightsPlaceholder">
+                            <i class="fa-solid fa-sparkles"></i>
+                            <span>Line-by-line insights will appear here...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Bottom Executive Summary Report -->
             <div class="bottom-report-panel" id="reportPanel">
                 <h2 class="panel-title" style="color: var(--secondary);"><i class="fa-solid fa-file-signature"></i> Post-Meeting Executive Summary Report</h2>
-                <div class="report-grid">
-                    <!-- Summary Card -->
-                    <div class="summary-content" id="reportSummary">
-                        <h3>Executive Summary</h3>
-                        <p>Generating summary insights...</p>
-                    </div>
-                    
-                    <!-- Decisions and Actions Card -->
-                    <div>
-                        <div class="decisions-box" id="reportDecisions">
-                            <h3>Decisions Recorded</h3>
-                            <p>No decisions saved.</p>
+                <div id="reportStructuredContainer">
+                    <div class="report-grid">
+                        <!-- Summary Card -->
+                        <div class="summary-content" id="reportSummary">
+                            <h3>Executive Summary</h3>
+                            <p>Generating summary insights...</p>
                         </div>
 
-                        <div class="panel-title" style="font-size: 13px; margin-bottom: 8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
-                        <div class="actions-table-wrapper">
-                            <table id="actionsTable">
-                                <thead>
-                                    <tr>
-                                        <th>Owner</th>
-                                        <th>Task Description</th>
-                                        <th>Deadline</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="actionsTableBody">
-                                    <tr>
-                                        <td colspan="3" style="text-align: center; color: var(--text-muted);">No actions assigned yet.</td>
-                                    </tr>
-                                </tbody>
-                            </table>
+                        <!-- Decisions and Actions Card -->
+                        <div>
+                            <div class="decisions-box" id="reportDecisions">
+                                <h3>Decisions Recorded</h3>
+                                <p>No decisions saved.</p>
+                            </div>
+
+                            <div class="panel-title" style="font-size: 13px; margin-bottom: 8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
+                            <div class="actions-table-wrapper">
+                                <table id="actionsTable">
+                                    <thead>
+                                        <tr>
+                                            <th>Owner</th>
+                                            <th>Task Description</th>
+                                            <th>Deadline</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="actionsTableBody">
+                                        <tr>
+                                            <td colspan="3" style="text-align: center; color: var(--text-muted);">No actions assigned yet.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -860,6 +888,50 @@
         const topicsPlaceholder = document.getElementById('topicsPlaceholder');
         const topicCloud = document.getElementById('topicCloud');
         const reportPanel = document.getElementById('reportPanel');
+        const speakersTableContainer = document.getElementById('speakersTableContainer');
+        const suggestRolesBtn = document.getElementById('suggestRolesBtn');
+        const insightsFeed = document.getElementById('insightsFeed');
+        let lastActiveMeetingId = null;
+        let currentSpeakerRoles = {};
+
+        function escapeHtml(val) {
+            return String(val == null ? '' : val)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatTalkDuration(seconds) {
+            const total = Math.max(0, Math.round(Number(seconds) || 0));
+            const mins = Math.floor(total / 60);
+            const secs = total % 60;
+            return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+        }
+
+        function parseUtcTimestamp(ts) {
+            if (!ts) return null;
+            const s = String(ts).trim();
+            const hasTz = /([zZ]|[+\-]\d{2}:?\d{2})$/.test(s);
+            const d = new Date(hasTz ? s : s + 'Z');
+            return isNaN(d.getTime()) ? null : d;
+        }
+
+        function renderEnrichedText(rawText, jargonTerms) {
+            let safe = escapeHtml(rawText || '');
+            if (Array.isArray(jargonTerms) && jargonTerms.length > 0) {
+                jargonTerms.forEach(jt => {
+                    if (!jt || !jt.term) return;
+                    const safeTerm = escapeHtml(jt.term);
+                    const escapedRegex = safeTerm.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+                    const regex = new RegExp(`\\b(${escapedRegex})\\b`, 'gi');
+                    const safeTooltip = escapeHtml(jt.plain_english || '');
+                    safe = safe.replace(regex, `<span class="jargon-highlight" data-tooltip="${safeTooltip}">$1</span>`);
+                });
+            }
+            return safe;
+        }
         const authModal = document.getElementById('authModal');
         const authForm = document.getElementById('authForm');
         const authTabLogin = document.getElementById('authTabLogin');
@@ -1018,7 +1090,15 @@
             socket.on('transcript_line', (data) => {
                 console.log("Received transcript line:", data);
                 appendTranscriptBubble(data);
+                appendInsightCard(data);
                 updateTimelineChartData(data);
+            });
+
+            socket.on('speaker_stats_update', (data) => {
+                if (data && Array.isArray(data.speaker_stats)) {
+                    if (data.speaker_roles) currentSpeakerRoles = data.speaker_roles;
+                    renderSpeakerStatsPanel(data.speaker_stats, data.meeting_id || currentSessionId || lastActiveMeetingId);
+                }
             });
 
             socket.on('topics_update', (topics) => {
@@ -1091,6 +1171,7 @@
                     if (Array.isArray(stateData.transcript) && stateData.transcript.length > 0) {
                         stateData.transcript.forEach(line => {
                             appendTranscriptBubble(line);
+                            appendInsightCard(line);
                             updateTimelineChartData(line);
                         });
                     }
@@ -1145,8 +1226,9 @@
             if (data.type === 'error' || data.type === 'bot_abandoned') toast.style.borderLeftColor = '#ef4444';
             else if (data.type === 'lobby_timeout') toast.style.borderLeftColor = '#eab308';
             else if (data.type === 'admitted') toast.style.borderLeftColor = '#22c55e';
-            const title = data.title || 'VibeNote';
-            toast.innerHTML = `<strong style="display:block;margin-bottom:2px;">${title}</strong><span>${data.message || ''}</span>`;
+            const title = escapeHtml(data.title || 'VibeNote');
+            const msg = escapeHtml(data.message || '');
+            toast.innerHTML = `<strong style="display:block;margin-bottom:2px;">${title}</strong><span>${msg}</span>`;
             container.appendChild(toast);
             setTimeout(() => toast.remove(), 8000);
         }
@@ -1349,9 +1431,13 @@
             if (!file) return;
 
             const industry = document.getElementById('industrySelect').value;
+            const reportEmail = document.getElementById('reportEmail').value.trim();
             const formData = new FormData();
             formData.append('file', file);
             formData.append('industry', industry);
+            if (reportEmail) {
+                formData.append('email', reportEmail);
+            }
 
             // Clean UI
             resetDashboard();
@@ -1379,8 +1465,24 @@
         // UI Modifiers & Helpers
 
         function resetDashboard() {
-            transcriptFeed.innerHTML = '';
+            transcriptFeed.innerHTML = `
+                <div class="empty-placeholder" id="transcriptPlaceholder">
+                    <i class="fa-solid fa-ear-listen"></i>
+                    <span>Awaiting incoming audio stream or uploaded recording...</span>
+                </div>`;
             topicCloud.innerHTML = '';
+            insightsFeed.innerHTML = `
+                <div class="empty-placeholder" id="insightsPlaceholder">
+                    <i class="fa-solid fa-sparkles"></i>
+                    <span>Line-by-line insights will appear here...</span>
+                </div>`;
+            speakersTableContainer.innerHTML = `
+                <div class="empty-placeholder" id="speakersPlaceholder" style="min-height: 110px;">
+                    <i class="fa-solid fa-user-group"></i>
+                    <span>Speaker stats and roles will appear once dialogue begins...</span>
+                </div>`;
+            suggestRolesBtn.style.display = 'none';
+            currentSpeakerRoles = {};
             reportPanel.style.display = 'none';
             
             // Reset state
@@ -1400,32 +1502,32 @@
 
         // Add line to transcript feed (Prepended at top)
         function appendTranscriptBubble(line) {
-            // Remove placeholder if present
-            if (transcriptPlaceholder) {
-                transcriptPlaceholder.remove();
-            }
+            const ph = document.getElementById('transcriptPlaceholder');
+            if (ph) ph.remove();
 
             const bubble = document.createElement('div');
-            bubble.className = `transcript-bubble`;
-            bubble.style.borderLeftColor = getEmotionColor(line.emotion);
+            bubble.className = 'transcript-bubble';
+            const emotion = line.emotion || 'Neutral';
+            const emoClass = String(emotion).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+            bubble.style.borderLeftColor = getEmotionColor(emotion);
 
-            // Highlight jargon terms using tooltip helper
-            let enrichedText = line.text;
-            if (line.jargon_terms && line.jargon_terms.length > 0) {
-                line.jargon_terms.forEach(jt => {
-                    const escaped = jt.term.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-                    const regex = new RegExp(`\\b(${escaped})\\b`, 'gi');
-                    enrichedText = enrichedText.replace(regex, `<span class="jargon-highlight" data-tooltip="${jt.plain_english}">$1</span>`);
-                });
+            let jargonTerms = line.jargon_terms;
+            if (typeof jargonTerms === 'string') {
+                try { jargonTerms = JSON.parse(jargonTerms); } catch (e) { jargonTerms = []; }
             }
+            const enrichedText = renderEnrichedText(line.text || '', jargonTerms);
+            const roleLabel = line.role || currentSpeakerRoles[line.speaker] || '';
+            const roleBadge = roleLabel
+                ? ` <span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(6,182,212,0.16);color:#67e8f9;margin-left:4px;">${escapeHtml(roleLabel)}</span>`
+                : '';
 
             bubble.innerHTML = `
                 <div class="bubble-meta">
                     <div>
-                        <span class="speaker-name">${line.speaker}</span>
-                        <span class="emo-badge emo-${line.emotion.toLowerCase()}">${line.emotion}</span>
+                        <span class="speaker-name">${escapeHtml(line.speaker || 'Speaker')}</span>${roleBadge}
+                        <span class="emo-badge emo-${emoClass}">${escapeHtml(emotion)}</span>
                     </div>
-                    <span class="bubble-timestamp">${line.timestamp}</span>
+                    <span class="bubble-timestamp">${escapeHtml(line.timestamp || '')}</span>
                 </div>
                 <div class="bubble-text">${enrichedText}</div>
             `;
@@ -1433,6 +1535,154 @@
             // Prepend new dialogue cards at the top
             transcriptFeed.insertBefore(bubble, transcriptFeed.firstChild);
         }
+
+        function appendInsightCard(line) {
+            if (!line || !line.insight || !String(line.insight).trim()) return;
+            const ph = document.getElementById('insightsPlaceholder');
+            if (ph) ph.remove();
+
+            const card = document.createElement('div');
+            card.className = 'transcript-bubble';
+            const emotion = line.emotion || 'Neutral';
+            const emoClass = String(emotion).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+            card.style.borderLeftColor = getEmotionColor(emotion);
+            card.innerHTML = `
+                <div class="bubble-meta">
+                    <div>
+                        <span class="speaker-name">${escapeHtml(line.speaker || 'Speaker')}</span>
+                        <span class="emo-badge emo-${emoClass}">${escapeHtml(emotion)}</span>
+                    </div>
+                    <span class="bubble-timestamp">${escapeHtml(line.timestamp || '')}</span>
+                </div>
+                <div class="bubble-text" style="font-size:12.5px;color:#cbd5e1;">${escapeHtml(line.insight)}</div>
+            `;
+            insightsFeed.insertBefore(card, insightsFeed.firstChild);
+        }
+
+        function renderSpeakerStatsPanel(stats, meetingId) {
+            if (meetingId) lastActiveMeetingId = meetingId;
+            const activeMid = meetingId || currentSessionId || lastActiveMeetingId;
+
+            if (!Array.isArray(stats) || stats.length === 0) {
+                speakersTableContainer.innerHTML = `
+                    <div class="empty-placeholder" id="speakersPlaceholder" style="min-height: 110px;">
+                        <i class="fa-solid fa-user-group"></i>
+                        <span>Speaker stats and roles will appear once dialogue begins...</span>
+                    </div>`;
+                suggestRolesBtn.style.display = 'none';
+                return;
+            }
+
+            if (activeMid) {
+                suggestRolesBtn.style.display = 'inline-flex';
+            }
+
+            const rowsHtml = stats.map((s) => {
+                const speakerName = s.speaker || 'Speaker';
+                const currentRole = s.role || currentSpeakerRoles[speakerName] || '';
+                if (currentRole) currentSpeakerRoles[speakerName] = currentRole;
+                const suggested = s.suggested_role ? ` (Suggested: ${escapeHtml(s.suggested_role)})` : '';
+                const domEmo = s.dominant_emotion || 'Neutral';
+                const emoClass = String(domEmo).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                const trendSummary = Array.isArray(s.emotion_trend) && s.emotion_trend.length > 0
+                    ? escapeHtml(s.emotion_trend.slice(-4).join(' -> '))
+                    : escapeHtml(domEmo);
+
+                return `
+                    <tr>
+                        <td style="font-weight:600;padding:8px 10px;border-bottom:1px solid var(--border);">${escapeHtml(speakerName)}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">
+                            <select class="speaker-role-select" data-speaker="${escapeHtml(speakerName)}" style="background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:4px 8px;border-radius:6px;font-size:12px;">
+                                <option value="">Unassigned${suggested}</option>
+                                <option value="Sales" ${currentRole === 'Sales' ? 'selected' : ''}>Sales</option>
+                                <option value="Client" ${currentRole === 'Client' ? 'selected' : ''}>Client</option>
+                                <option value="Other" ${currentRole === 'Other' ? 'selected' : ''}>Other</option>
+                            </select>
+                        </td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${escapeHtml(formatTalkDuration(s.talk_time_sec))}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${Number(s.line_count || 0)}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${Number(s.share_pct || 0).toFixed(1)}%</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">
+                            <span class="emo-badge emo-${emoClass}">${escapeHtml(domEmo)}</span>
+                            <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">${trendSummary}</span>
+                        </td>
+                    </tr>`;
+            }).join('');
+
+            speakersTableContainer.innerHTML = `
+                <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+                    <thead>
+                        <tr style="background:rgba(255,255,255,0.03);text-align:left;color:var(--text-muted);">
+                            <th style="padding:8px 10px;">Speaker</th>
+                            <th style="padding:8px 10px;">Role</th>
+                            <th style="padding:8px 10px;">Talk Time</th>
+                            <th style="padding:8px 10px;">Lines</th>
+                            <th style="padding:8px 10px;">Share</th>
+                            <th style="padding:8px 10px;">Emotion Trend</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>`;
+
+            speakersTableContainer.querySelectorAll('.speaker-role-select').forEach((sel) => {
+                sel.addEventListener('change', async () => {
+                    const targetMid = currentSessionId || lastActiveMeetingId;
+                    if (!targetMid) return;
+                    const updatedRoles = {};
+                    speakersTableContainer.querySelectorAll('.speaker-role-select').forEach((el) => {
+                        if (el.value) updatedRoles[el.dataset.speaker] = el.value;
+                    });
+                    currentSpeakerRoles = updatedRoles;
+                    try {
+                        const res = await fetch(`${API_BASE}/api/meeting/${encodeURIComponent(targetMid)}/roles`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            credentials: 'include',
+                            body: JSON.stringify({ roles: updatedRoles })
+                        });
+                        if (res.ok) {
+                            const payload = await res.json();
+                            if (payload.speaker_roles) currentSpeakerRoles = payload.speaker_roles;
+                            if (Array.isArray(payload.speaker_stats)) {
+                                renderSpeakerStatsPanel(payload.speaker_stats, targetMid);
+                            }
+                        }
+                    } catch (err) {
+                        console.warn('Failed to save speaker roles:', err);
+                    }
+                });
+            });
+        }
+
+        suggestRolesBtn.addEventListener('click', async () => {
+            const targetMid = currentSessionId || lastActiveMeetingId;
+            if (!targetMid) return;
+            suggestRolesBtn.disabled = true;
+            suggestRolesBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Suggesting...`;
+            try {
+                const res = await fetch(`${API_BASE}/api/meeting/${encodeURIComponent(targetMid)}/roles/suggest`, {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+                const payload = await res.json();
+                if (!res.ok) {
+                    showToastNotification({ type: 'error', title: 'Role Suggestion Failed', message: payload.message || 'Could not suggest speaker roles.' });
+                } else {
+                    if (payload.speaker_roles) currentSpeakerRoles = payload.speaker_roles;
+                    if (Array.isArray(payload.speaker_stats)) {
+                        renderSpeakerStatsPanel(payload.speaker_stats, targetMid);
+                    }
+                    if (!payload.suggested_roles || Object.keys(payload.suggested_roles).length === 0) {
+                        showToastNotification({ type: 'lobby_timeout', title: 'No Suggestions Returned', message: 'LLM role suggestion is unavailable or returned no roles. You can select roles manually.' });
+                    }
+                }
+            } catch (err) {
+                showToastNotification({ type: 'error', title: 'Role Suggestion Error', message: 'Could not reach server.' });
+            } finally {
+                suggestRolesBtn.disabled = false;
+                suggestRolesBtn.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i> Suggest Roles`;
+            }
+        });
 
         // Map emotion strings to color codes
         function getEmotionColor(emotion) {
@@ -1575,137 +1825,246 @@
             });
         }
 
-        // Parse summary markdown blocks to HTML elements
-        function parseMarkdown(md) {
-            if (!md) return '';
-            let html = md;
-            
-            // Clean up bold tags
-            html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-            
-            // Replace bullet lists
-            html = html.split('\n').map(line => {
-                if (line.trim().startsWith('- ')) {
-                    return `<li>${line.trim().substring(2)}</li>`;
+        function parseJsonField(val, fallback) {
+            if (val == null) return fallback;
+            if (typeof val === 'string') {
+                const trimmed = val.trim();
+                if (!trimmed) return fallback;
+                if ((trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+                    try {
+                        return JSON.parse(trimmed);
+                    } catch (e) {
+                        return fallback;
+                    }
                 }
-                return line;
-            }).join('\n');
-            
-            return html;
+                return fallback;
+            }
+            return val;
+        }
+
+        // Render structured JSON report identically across Live View and History Modal
+        function buildStructuredReportHtml(rawData, options = {}) {
+            const data = rawData || {};
+            const reportObj = (data.report && typeof data.report === 'object') ? data.report : {};
+            const summaryText = data.summary || data.summary_text || reportObj.summary || '';
+            const warningHtml = data.diarization_warning
+                ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12.5px;"><strong>Speaker Diarization Unavailable:</strong> ${escapeHtml(data.diarization_warning)}</div>`
+                : '';
+
+            const summaryIdAttr = options.summaryId ? ` id="${escapeHtml(options.summaryId)}"` : '';
+            const decisionsIdAttr = options.decisionsId ? ` id="${escapeHtml(options.decisionsId)}"` : '';
+            const actionsBodyIdAttr = options.actionsBodyId ? ` id="${escapeHtml(options.actionsBodyId)}"` : '';
+
+            if (data.status === 'no_speech' || (!summaryText && (!data.transcript || data.transcript.length === 0))) {
+                const msg = data.message || 'No speech detected.';
+                return `
+                    <div class="report-grid">
+                        <div class="summary-content"${summaryIdAttr}>
+                            <h3>Executive Summary</h3>
+                            ${warningHtml}
+                            <p style="color:var(--text-muted);">${escapeHtml(msg)}</p>
+                        </div>
+                        <div>
+                            <div class="decisions-box"${decisionsIdAttr}>
+                                <h3>Decisions Recorded</h3>
+                                <p style="color:var(--text-muted);">No decisions recorded.</p>
+                            </div>
+                            <div class="panel-title" style="font-size:13px;margin-bottom:8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
+                            <div class="actions-table-wrapper">
+                                <table>
+                                    <thead>
+                                        <tr><th>Owner</th><th>Task Description</th><th>Deadline</th></tr>
+                                    </thead>
+                                    <tbody${actionsBodyIdAttr}>
+                                        <tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No action items recorded.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>`;
+            }
+
+            const overallSentiment = data.overall_sentiment || reportObj.overall_sentiment || 'Neutral';
+            const sentimentClass = String(overallSentiment).toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'neutral';
+
+            const rawTopics = data.key_topics !== undefined ? data.key_topics : (reportObj.key_topics !== undefined ? reportObj.key_topics : data.topics);
+            let topics = parseJsonField(rawTopics, Array.isArray(rawTopics) ? rawTopics : []);
+            if (!Array.isArray(topics)) topics = [];
+
+            const rawDecisions = data.decisions !== undefined ? data.decisions : reportObj.decisions;
+            let decisions = parseJsonField(rawDecisions, Array.isArray(rawDecisions) ? rawDecisions : []);
+            if (!Array.isArray(decisions)) {
+                decisions = typeof rawDecisions === 'string' && rawDecisions.trim() ? [rawDecisions.trim()] : [];
+            }
+
+            const rawActions = data.action_items !== undefined ? data.action_items : reportObj.action_items;
+            let actions = parseJsonField(rawActions, Array.isArray(rawActions) ? rawActions : []);
+            if (!Array.isArray(actions)) actions = [];
+
+            const rawEmotional = data.emotional_insights !== undefined ? data.emotional_insights : reportObj.emotional_insights;
+            let emotionalInsights = parseJsonField(rawEmotional, rawEmotional);
+
+            const rawStats = data.speaker_stats !== undefined ? data.speaker_stats : reportObj.speaker_stats;
+            let speakerStats = parseJsonField(rawStats, Array.isArray(rawStats) ? rawStats : []);
+            if (!Array.isArray(speakerStats)) speakerStats = [];
+
+            const topicsHtml = topics.length > 0
+                ? topics.map((t) => {
+                    const label = typeof t === 'object' ? (t.text || t.topic || '') : t;
+                    return `<span class="topic-tag" style="font-size:12px;">${escapeHtml(label)}</span>`;
+                }).join('')
+                : `<span style="color:var(--text-muted);font-size:12.5px;">No key topics extracted.</span>`;
+
+            const decisionsHtml = decisions.length > 0
+                ? `<ul>${decisions.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}</ul>`
+                : `<ul><li style="color:var(--text-muted);">No strategic decisions recorded.</li></ul>`;
+
+            let emotionalHtml = `<p style="color:var(--text-muted);font-size:13px;">No emotional insights generated.</p>`;
+            if (Array.isArray(emotionalInsights) && emotionalInsights.length > 0) {
+                emotionalHtml = `<ul style="margin:0;padding-left:18px;font-size:13px;">${emotionalInsights.map((e) => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
+            } else if (typeof emotionalInsights === 'string' && emotionalInsights.trim()) {
+                emotionalHtml = `<p style="font-size:13px;line-height:1.55;">${escapeHtml(emotionalInsights).replace(/\n/g, '<br>')}</p>`;
+            }
+
+            const actionsRowsHtml = actions.length > 0
+                ? actions.map((act) => {
+                    const owner = act && typeof act === 'object' ? (act.owner || 'Unassigned') : 'Unassigned';
+                    const task = act && typeof act === 'object' ? (act.task || '') : String(act || '');
+                    const deadline = act && typeof act === 'object' ? (act.deadline || 'TBD') : 'TBD';
+                    return `
+                        <tr>
+                            <td style="font-weight:600;color:var(--secondary);">${escapeHtml(owner)}</td>
+                            <td>${escapeHtml(task)}</td>
+                            <td style="color:var(--emo-hesitant);font-weight:500;">${escapeHtml(deadline)}</td>
+                        </tr>`;
+                }).join('')
+                : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No action items assigned.</td></tr>`;
+
+            const speakerRowsHtml = speakerStats.length > 0
+                ? `<div class="panel-title" style="font-size:13px;margin-top:16px;margin-bottom:8px;"><i class="fa-solid fa-users"></i> Speaker Breakdown</div>
+                   <div class="actions-table-wrapper">
+                       <table>
+                           <thead>
+                               <tr>
+                                   <th>Speaker</th>
+                                   <th>Role</th>
+                                   <th>Talk Time</th>
+                                   <th>Lines</th>
+                                   <th>Share</th>
+                                   <th>Emotion Trend</th>
+                               </tr>
+                           </thead>
+                           <tbody>
+                               ${speakerStats.map((s) => `
+                                   <tr>
+                                       <td style="font-weight:600;">${escapeHtml(s.speaker || 'Speaker')}</td>
+                                       <td>${escapeHtml(s.role || 'Unassigned')}</td>
+                                       <td>${escapeHtml(formatTalkDuration(s.talk_time_sec))}</td>
+                                       <td>${Number(s.line_count || 0)}</td>
+                                       <td>${Number(s.share_pct || 0).toFixed(1)}%</td>
+                                       <td>${escapeHtml(s.dominant_emotion || 'Neutral')}</td>
+                                   </tr>`).join('')}
+                           </tbody>
+                       </table>
+                   </div>`
+                : '';
+
+            return `
+                <div class="report-grid">
+                    <div class="summary-content"${summaryIdAttr}>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                            <h3 style="margin:0;">Executive Summary</h3>
+                            <span class="emo-badge emo-${sentimentClass}">Overall: ${escapeHtml(overallSentiment)}</span>
+                        </div>
+                        ${warningHtml}
+                        <div style="font-size:13.5px;line-height:1.6;">${escapeHtml(summaryText || 'No summary generated.').replace(/\n/g, '<br>')}</div>
+                        <div style="margin-top:16px;">
+                            <h3 style="font-size:13px;margin-bottom:8px;">Key Topics</h3>
+                            <div style="display:flex;flex-wrap:wrap;gap:8px;">${topicsHtml}</div>
+                        </div>
+                        <div style="margin-top:16px;">
+                            <h3 style="font-size:13px;margin-bottom:6px;">Emotional Insights</h3>
+                            ${emotionalHtml}
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="decisions-box"${decisionsIdAttr}>
+                            <h3>Decisions Recorded</h3>
+                            ${decisionsHtml}
+                        </div>
+
+                        <div class="panel-title" style="font-size:13px;margin-bottom:8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
+                        <div class="actions-table-wrapper">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Owner</th>
+                                        <th>Task Description</th>
+                                        <th>Deadline</th>
+                                    </tr>
+                                </thead>
+                                <tbody${actionsBodyIdAttr}>
+                                    ${actionsRowsHtml}
+                                </tbody>
+                            </table>
+                        </div>
+                        ${speakerRowsHtml}
+                    </div>
+                </div>`;
         }
 
         // Render post-meeting summary report
         function renderFinalReport(data) {
-            // Show report card container
             reportPanel.style.display = 'block';
-
-            const summaryText = data.summary || '';
-            const summaryDiv = document.getElementById('reportSummary');
-            const decisionsDiv = document.getElementById('reportDecisions');
-            const tbody = document.getElementById('actionsTableBody');
-            const warningHtml = data.diarization_warning
-                ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12.5px;"><strong>Speaker Diarization Unavailable:</strong> ${data.diarization_warning}</div>`
-                : '';
-
-            if (data.status === 'no_speech' || (!summaryText && (!data.transcript || data.transcript.length === 0))) {
-                const msg = data.message || 'No speech detected.';
-                summaryDiv.innerHTML = `<h3>Executive Summary</h3>${warningHtml}<p style="color: var(--text-muted);">${msg}</p>`;
-                decisionsDiv.innerHTML = `<h3>Decisions Recorded</h3><p style="color: var(--text-muted);">No decisions recorded.</p>`;
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="3" style="text-align: center; color: var(--text-muted);">No action items recorded.</td>
-                    </tr>
-                `;
-                reportPanel.scrollIntoView({ behavior: 'smooth' });
-                return;
+            const reportContainer = document.getElementById('reportStructuredContainer');
+            if (data && (data.meeting_id || data.session_id)) {
+                lastActiveMeetingId = data.meeting_id || data.session_id;
+            }
+            if (data && data.speaker_roles) {
+                currentSpeakerRoles = data.speaker_roles;
             }
 
-            // Clean up summary markdown block and inject
-            const parsedSummary = parseMarkdown(summaryText);
-            summaryDiv.innerHTML = `<h3>Executive Summary</h3>${warningHtml}<div style="font-size: 13.5px;">${parsedSummary}</div>`;
-
-            // Extract decisions block
-            decisionsDiv.innerHTML = `<h3>Decisions Recorded</h3><ul id="decisionsList"></ul>`;
-            const decisionsList = document.getElementById('decisionsList');
-
-            // Collect decisions parsed from markdown lines
-            let decisionsFound = false;
-            summaryText.split('\n').forEach(line => {
-                if (line.includes('Decisions') || line.includes('### Decisions')) return;
-                if (line.trim().startsWith('- ') && !line.includes('**') && !line.includes('Deadline')) {
-                    const li = document.createElement('li');
-                    li.textContent = line.trim().substring(2);
-                    decisionsList.appendChild(li);
-                    decisionsFound = true;
-                }
+            reportContainer.innerHTML = buildStructuredReportHtml(data, {
+                summaryId: 'reportSummary',
+                decisionsId: 'reportDecisions',
+                actionsBodyId: 'actionsTableBody'
             });
 
-            if (!decisionsFound) {
-                decisionsList.innerHTML = `<li style="color: var(--text-muted);">No strategic decisions recorded.</li>`;
+            if (Array.isArray(data?.speaker_stats)) {
+                renderSpeakerStatsPanel(data.speaker_stats, data.meeting_id || data.session_id || lastActiveMeetingId);
             }
 
-            // Populate Action Items Table
-            tbody.innerHTML = '';
-
-            let actionsFound = false;
-            // Parse actions from markdown summary blocks (identifiable by having **Owner**: Task syntax)
-            summaryText.split('\n').forEach(line => {
-                if (line.trim().startsWith('- ') && line.includes('**') && line.includes('Deadline:')) {
-                    // Match action format: - **Owner**: Task (Deadline: date)
-                    const ownerMatch = line.match(/\*\*(.*?)\*\*/);
-                    const deadlineMatch = line.match(/\(Deadline:\s*(.*?)\)/);
-                    
-                    let owner = "Unassigned";
-                    let task = line;
-                    let deadline = "TBD";
-
-                    if (ownerMatch) {
-                        owner = ownerMatch[1];
-                        task = line.split('**:')[1] || line;
-                    }
-                    if (deadlineMatch) {
-                        deadline = deadlineMatch[1];
-                        task = task.split('(Deadline:')[0] || task;
-                    }
-
-                    // Clean task formatting
-                    task = task.replace(/[\*\-]/g, '').trim();
-
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td style="font-weight: 600; color: var(--secondary);">${owner}</td>
-                        <td>${task}</td>
-                        <td style="color: var(--emo-hesitant); font-weight: 500;">${deadline}</td>
-                    `;
-                    tbody.appendChild(tr);
-                    actionsFound = true;
-                }
-            });
-
-            if (!actionsFound) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="3" style="text-align: center; color: var(--text-muted);">No action items parsed. Refer to executive text.</td>
-                    </tr>
-                `;
-            }
-
-            // Load complete transcript, chart data, and word clouds instantly from report details
-            if (data.transcript && data.transcript.length > 0) {
-                // Clear feed first
+            // Load complete transcript, insights, chart data, and word clouds from structured report
+            if (data && Array.isArray(data.transcript) && data.transcript.length > 0) {
                 transcriptFeed.innerHTML = '';
-                // Since we prepend, we reverse append to preserve order
-                const sortedTranscript = [...data.transcript];
-                sortedTranscript.forEach(bubble => appendTranscriptBubble(bubble));
+                insightsFeed.innerHTML = '';
+                let hasInsights = false;
+                data.transcript.forEach(bubble => {
+                    appendTranscriptBubble(bubble);
+                    if (bubble.insight && String(bubble.insight).trim()) {
+                        appendInsightCard(bubble);
+                        hasInsights = true;
+                    }
+                });
+                if (!hasInsights) {
+                    insightsFeed.innerHTML = `
+                        <div class="empty-placeholder" id="insightsPlaceholder">
+                            <i class="fa-solid fa-sparkles"></i>
+                            <span>Line-by-line insights will appear here...</span>
+                        </div>`;
+                }
             }
 
-            if (data.topics && data.topics.length > 0) {
-                renderTopicCloud(data.topics);
+            const reportTopics = (data && data.topics && data.topics.length > 0)
+                ? data.topics
+                : (data && Array.isArray(data.key_topics) ? data.key_topics : []);
+            if (reportTopics.length > 0) {
+                renderTopicCloud(reportTopics);
             }
 
             // Re-render timeline chart with static report coordinates
-            if (data.transcript && data.transcript.length > 0) {
-                // Clear active chart
+            if (data && Array.isArray(data.transcript) && data.transcript.length > 0) {
                 speakerData = {};
                 timestamps = [];
                 linesCount = 0;
@@ -1713,8 +2072,6 @@
                     timelineChart.destroy();
                     timelineChart = null;
                 }
-                
-                // Rebuild datasets
                 data.transcript.forEach(bubble => updateTimelineChartData(bubble));
             }
 
@@ -1764,7 +2121,8 @@
                 historyTableBody.innerHTML = '';
                 meetings.forEach(m => {
                     const tr = document.createElement('tr');
-                    const dateStr = m.created_at ? new Date(m.created_at).toLocaleString() : 'N/A';
+                    const parsedCreated = parseUtcTimestamp(m.created_at);
+                    const dateStr = parsedCreated ? parsedCreated.toLocaleString() : 'N/A';
                     const duration = formatDuration(m.created_at, m.ended_at);
                     const sentiment = m.overall_sentiment || 'N/A';
                     
@@ -1779,17 +2137,20 @@
                         sentimentClass = 'emo-confused';
                     }
                     
+                    const safeMid = escapeHtml(m.meeting_id || '');
                     tr.innerHTML = `
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);">${dateStr}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);"><i class="fa-solid fa-circle-nodes"></i> ${m.platform || 'Unknown'}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); text-transform: capitalize;">${m.industry || 'Manufacturing'}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);">${duration}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);"><span class="emo-badge ${sentimentClass}">${sentiment}</span></td>
+                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);">${escapeHtml(dateStr)}</td>
+                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);"><i class="fa-solid fa-circle-nodes"></i> ${escapeHtml(m.platform || 'Unknown')}</td>
+                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); text-transform: capitalize;">${escapeHtml(m.industry || 'Manufacturing')}</td>
+                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);">${escapeHtml(duration)}</td>
+                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);"><span class="emo-badge ${sentimentClass}">${escapeHtml(sentiment)}</span></td>
                         <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); text-align: center;">
-                            <button class="btn btn-secondary btn-sm" onclick="showHistoryDetail('${m.meeting_id}', 'summary')" style="padding: 5px 10px; font-size: 11px; margin-right: 5px; cursor: pointer;"><i class="fa-solid fa-file-invoice"></i> View Summary</button>
-                            <button class="btn btn-secondary btn-sm" onclick="showHistoryDetail('${m.meeting_id}', 'transcript')" style="padding: 5px 10px; font-size: 11px; cursor: pointer;"><i class="fa-solid fa-comment-dots"></i> View Transcript</button>
+                            <button class="btn btn-secondary btn-sm history-summary-btn" data-meeting-id="${safeMid}" style="padding: 5px 10px; font-size: 11px; margin-right: 5px; cursor: pointer;"><i class="fa-solid fa-file-invoice"></i> View Summary</button>
+                            <button class="btn btn-secondary btn-sm history-transcript-btn" data-meeting-id="${safeMid}" style="padding: 5px 10px; font-size: 11px; cursor: pointer;"><i class="fa-solid fa-comment-dots"></i> View Transcript</button>
                         </td>
                     `;
+                    tr.querySelector('.history-summary-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'summary'));
+                    tr.querySelector('.history-transcript-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'transcript'));
                     historyTableBody.appendChild(tr);
                 });
             } catch (err) {
@@ -1805,8 +2166,9 @@
         function formatDuration(startStr, endStr) {
             if (!startStr) return "N/A";
             if (!endStr) return "Active / In-progress";
-            const start = new Date(startStr);
-            const end = new Date(endStr);
+            const start = parseUtcTimestamp(startStr);
+            const end = parseUtcTimestamp(endStr);
+            if (!start || !end) return "N/A";
             const diffMs = end - start;
             if (isNaN(diffMs) || diffMs < 0) return "N/A";
             const totalSecs = Math.floor(diffMs / 1000);
@@ -1842,103 +2204,46 @@
 
             try {
                 const [summaryRes, transcriptRes] = await Promise.all([
-                    fetch(`${API_BASE}/api/meeting/${meetingId}/summary`),
-                    fetch(`${API_BASE}/api/meeting/${meetingId}/transcript`)
+                    fetch(`${API_BASE}/api/meeting/${encodeURIComponent(meetingId)}/summary`, { credentials: 'include' }),
+                    fetch(`${API_BASE}/api/meeting/${encodeURIComponent(meetingId)}/transcript`, { credentials: 'include' })
                 ]);
                 
                 const summaryData = await summaryRes.json();
                 const transcriptData = await transcriptRes.json();
                 
-                // Format and show summary
-                if (summaryData && summaryData.summary_text) {
-                    const parsed = parseMarkdown(summaryData.summary_text);
-                    let decisionsHtml = '';
-                    if (summaryData.decisions) {
-                        try {
-                            const decisions = typeof summaryData.decisions === 'string' ? JSON.parse(summaryData.decisions) : summaryData.decisions;
-                            decisionsHtml = `<div class="decisions-box" style="margin-top: 15px;">
-                                <h3>Decisions</h3>
-                                <ul>${decisions.map(d => `<li>${d}</li>`).join('')}</ul>
-                            </div>`;
-                        } catch(e) {
-                            decisionsHtml = `<div class="decisions-box" style="margin-top: 15px;">
-                                <h3>Decisions</h3>
-                                <p>${summaryData.decisions}</p>
-                            </div>`;
-                        }
-                    }
-                    
-                    let actionsHtml = '';
-                    if (summaryData.action_items) {
-                        try {
-                            const actions = typeof summaryData.action_items === 'string' ? JSON.parse(summaryData.action_items) : summaryData.action_items;
-                            actionsHtml = `<div class="panel-title" style="font-size: 13px; margin-top: 20px; margin-bottom: 8px;"><i class="fa-solid fa-list-check"></i> Action Items</div>
-                            <div class="actions-table-wrapper">
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>Owner</th>
-                                            <th>Task</th>
-                                            <th>Deadline</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        ${actions.map(act => `
-                                            <tr>
-                                                <td style="font-weight: 600; color: var(--secondary);">${act.owner || 'Unassigned'}</td>
-                                                <td>${act.task || ''}</td>
-                                                <td style="color: var(--emo-hesitant);">${act.deadline || 'TBD'}</td>
-                                            </tr>
-                                        `).join('')}
-                                    </tbody>
-                                </table>
-                            </div>`;
-                        } catch(e) {}
-                    }
-
-                    summaryContent.innerHTML = `
-                        <div class="summary-content">
-                            <h3>Executive Summary</h3>
-                            <div style="font-size: 13.5px;">${parsed}</div>
-                        </div>
-                        ${decisionsHtml}
-                        ${actionsHtml}
-                    `;
+                // Format and show summary using the same structured renderer
+                if (summaryData && (summaryData.summary || summaryData.summary_text)) {
+                    summaryContent.innerHTML = buildStructuredReportHtml(summaryData);
                 } else {
                     summaryContent.innerHTML = '<p style="color: var(--text-muted); text-align: center; padding: 20px;">No summary report available for this meeting.</p>';
                 }
 
                 // Format and show transcript
-                if (transcriptData && transcriptData.length > 0) {
+                if (Array.isArray(transcriptData) && transcriptData.length > 0) {
                     transcriptContent.innerHTML = '';
                     transcriptData.forEach(line => {
                         const bubble = document.createElement('div');
-                        bubble.className = `transcript-bubble`;
-                        bubble.style.borderLeftColor = getEmotionColor(line.emotion);
-                        
-                        let enrichedText = line.text;
-                        if (line.jargon_terms) {
-                            try {
-                                const terms = typeof line.jargon_terms === 'string' ? JSON.parse(line.jargon_terms) : line.jargon_terms;
-                                if (terms && terms.length > 0) {
-                                    terms.forEach(jt => {
-                                        const escaped = jt.term.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-                                        const regex = new RegExp(`\\b(${escaped})\\b`, 'gi');
-                                        enrichedText = enrichedText.replace(regex, `<span class="jargon-highlight" data-tooltip="${jt.plain_english}">$1</span>`);
-                                    });
-                                }
-                            } catch(e) {}
-                        }
-                        
+                        bubble.className = 'transcript-bubble';
+                        const emotion = line.emotion || 'Neutral';
+                        const emoClass = String(emotion).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                        bubble.style.borderLeftColor = getEmotionColor(emotion);
+
+                        const terms = parseJsonField(line.jargon_terms, Array.isArray(line.jargon_terms) ? line.jargon_terms : []);
+                        const enrichedText = renderEnrichedText(line.text || '', terms);
+                        const insightHtml = line.insight
+                            ? `<div style="margin-top:6px;font-size:11.5px;color:#94a3b8;"><strong>Insight:</strong> ${escapeHtml(line.insight)}</div>`
+                            : '';
+
                         bubble.innerHTML = `
                             <div class="bubble-meta">
                                 <div>
-                                    <span class="speaker-name">${line.speaker}</span>
-                                    <span class="emo-badge emo-${line.emotion.toLowerCase()}">${line.emotion}</span>
+                                    <span class="speaker-name">${escapeHtml(line.speaker || 'Speaker')}</span>
+                                    <span class="emo-badge emo-${emoClass}">${escapeHtml(emotion)}</span>
                                 </div>
-                                <span class="bubble-timestamp">${line.timestamp || ''}</span>
+                                <span class="bubble-timestamp">${escapeHtml(line.timestamp || '')}</span>
                             </div>
                             <div class="bubble-text">${enrichedText}</div>
+                            ${insightHtml}
                         `;
                         transcriptContent.appendChild(bubble);
                     });

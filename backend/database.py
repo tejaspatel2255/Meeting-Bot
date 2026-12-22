@@ -1,10 +1,14 @@
 import contextlib
 import sqlite3, json, threading, hashlib, secrets
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 
 # Create in backend folder
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vibenote.db")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _hash_token(raw_token: str) -> str:
@@ -31,11 +35,21 @@ class Database:
             conn.close()
 
     def _migrate_schema(self, conn):
-        """Idempotently migrates existing databases to add user_id on meetings without losing data."""
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(meetings)").fetchall()}
-        if "user_id" not in cols:
+        """Idempotently migrates existing databases to add missing columns without losing data."""
+        meeting_cols = {row["name"] for row in conn.execute("PRAGMA table_info(meetings)").fetchall()}
+        if "user_id" not in meeting_cols:
             conn.execute("ALTER TABLE meetings ADD COLUMN user_id INTEGER")
+        if "speaker_roles" not in meeting_cols:
+            conn.execute("ALTER TABLE meetings ADD COLUMN speaker_roles TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_meetings_user_id ON meetings(user_id)")
+
+        line_cols = {row["name"] for row in conn.execute("PRAGMA table_info(transcript_lines)").fetchall()}
+        if "duration_sec" not in line_cols:
+            conn.execute("ALTER TABLE transcript_lines ADD COLUMN duration_sec REAL DEFAULT 0.0")
+
+        summary_cols = {row["name"] for row in conn.execute("PRAGMA table_info(summaries)").fetchall()}
+        if "speaker_stats" not in summary_cols:
+            conn.execute("ALTER TABLE summaries ADD COLUMN speaker_stats TEXT")
 
     def _init_db(self):
         """Create tables if they don't exist and run migrations."""
@@ -66,6 +80,7 @@ class Database:
                     platform TEXT,
                     industry TEXT,
                     email TEXT,
+                    speaker_roles TEXT,
                     status TEXT DEFAULT 'active',
                     created_at TEXT,
                     ended_at TEXT,
@@ -82,6 +97,7 @@ class Database:
                     jargon_terms TEXT,
                     insight TEXT,
                     timestamp TEXT,
+                    duration_sec REAL DEFAULT 0.0,
                     FOREIGN KEY (meeting_id) REFERENCES meetings(meeting_id)
                 );
 
@@ -94,6 +110,7 @@ class Database:
                     action_items TEXT,
                     emotional_insights TEXT,
                     overall_sentiment TEXT,
+                    speaker_stats TEXT,
                     created_at TEXT,
                     FOREIGN KEY (meeting_id) REFERENCES meetings(meeting_id)
                 );
@@ -103,7 +120,7 @@ class Database:
     # User & Token operations
     def create_user(self, email: str, password_hash: str, name: str | None = None) -> dict:
         clean_email = email.strip().lower()
-        created_at = datetime.utcnow().isoformat()
+        created_at = _utc_now_iso()
         with self._lock:
             with self._get_conn() as conn:
                 cur = conn.execute(
@@ -127,7 +144,7 @@ class Database:
     def create_api_token(self, user_id: int, label: str = "chrome-extension") -> str:
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
-        now = datetime.utcnow().isoformat()
+        now = _utc_now_iso()
         with self._lock:
             with self._get_conn() as conn:
                 conn.execute(
@@ -140,7 +157,7 @@ class Database:
         if not raw_token:
             return None
         token_hash = _hash_token(raw_token)
-        now = datetime.utcnow().isoformat()
+        now = _utc_now_iso()
         with self._lock:
             with self._get_conn() as conn:
                 row = conn.execute("""
@@ -173,15 +190,33 @@ class Database:
             with self._get_conn() as conn:
                 conn.execute("UPDATE api_tokens SET revoked=1 WHERE user_id=?", (int(user_id),))
 
-    def save_meeting(self, meeting_id, platform, industry, email=None, user_id=None):
+    def save_meeting(self, meeting_id, platform, industry, email=None, user_id=None, speaker_roles=None):
         with self._lock:
             with self._get_conn() as conn:
                 conn.execute("""
                     INSERT OR REPLACE INTO meetings 
-                    (meeting_id, user_id, platform, industry, email, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    (meeting_id, user_id, platform, industry, email, speaker_roles, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, (meeting_id, user_id, platform, industry, email,
-                      datetime.utcnow().isoformat()))
+                      json.dumps(speaker_roles or {}), _utc_now_iso()))
+
+    def update_speaker_roles(self, meeting_id: str, speaker_roles: dict):
+        with self._lock:
+            with self._get_conn() as conn:
+                conn.execute(
+                    "UPDATE meetings SET speaker_roles=? WHERE meeting_id=?",
+                    (json.dumps(speaker_roles or {}), meeting_id),
+                )
+
+    def get_speaker_roles(self, meeting_id: str) -> dict:
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT speaker_roles FROM meetings WHERE meeting_id=?", (meeting_id,)).fetchone()
+            if not row or not row["speaker_roles"]:
+                return {}
+            try:
+                return json.loads(row["speaker_roles"])
+            except Exception:
+                return {}
 
     def save_transcript_line(self, meeting_id: str, line: dict):
         with self._lock:
@@ -189,8 +224,8 @@ class Database:
                 conn.execute("""
                     INSERT INTO transcript_lines
                     (meeting_id, speaker, text, emotion, emotion_confidence,
-                     jargon_terms, insight, timestamp)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     jargon_terms, insight, timestamp, duration_sec)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     meeting_id,
                     line.get("speaker"),
@@ -199,17 +234,19 @@ class Database:
                     line.get("emotion_confidence"),
                     json.dumps(line.get("jargon_terms", [])),
                     line.get("insight"),
-                    datetime.utcnow().isoformat()
+                    line.get("timestamp") or _utc_now_iso(),
+                    float(line.get("duration_sec") or 0.0),
                 ))
 
     def save_summary(self, meeting_id: str, summary: dict):
+        now = _utc_now_iso()
         with self._lock:
             with self._get_conn() as conn:
                 conn.execute("""
                     INSERT OR REPLACE INTO summaries
                     (meeting_id, summary_text, key_topics, decisions,
-                     action_items, emotional_insights, overall_sentiment, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     action_items, emotional_insights, overall_sentiment, speaker_stats, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     meeting_id,
                     summary.get("summary"),
@@ -218,12 +255,13 @@ class Database:
                     json.dumps(summary.get("action_items", [])),
                     json.dumps(summary.get("emotional_insights", [])),
                     summary.get("overall_sentiment"),
-                    datetime.utcnow().isoformat()
+                    json.dumps(summary.get("speaker_stats", [])),
+                    now,
                 ))
                 conn.execute("""
                     UPDATE meetings SET status='ended', ended_at=?
                     WHERE meeting_id=?
-                """, (datetime.utcnow().isoformat(), meeting_id))
+                """, (now, meeting_id))
 
     def end_meeting(self, meeting_id: str):
         with self._lock:
@@ -231,7 +269,7 @@ class Database:
                 conn.execute("""
                     UPDATE meetings SET status='ended', ended_at=?
                     WHERE meeting_id=?
-                """, (datetime.utcnow().isoformat(), meeting_id))
+                """, (_utc_now_iso(), meeting_id))
 
     def get_meeting(self, meeting_id: str) -> dict | None:
         with self._get_conn() as conn:
@@ -263,8 +301,9 @@ class Database:
             if not row:
                 return None
             d = dict(row)
-            for field in ["key_topics","decisions","action_items","emotional_insights"]:
-                d[field] = json.loads(d[field] or "[]")
+            for field in ["key_topics", "decisions", "action_items", "emotional_insights", "speaker_stats"]:
+                d[field] = json.loads(d.get(field) or "[]")
+            d["summary"] = d.get("summary_text") or ""
             return d
 
     def get_all_meetings(self, user_id: int | None = None) -> list[dict]:

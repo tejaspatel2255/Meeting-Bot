@@ -645,6 +645,186 @@ def test_generate_summary():
     for key in ["summary", "key_topics", "decisions", "action_items", "emotional_insights", "overall_sentiment"]:
         assert key in result, f"Missing key '{key}' in generate_summary output"
 
+
+def test_speaker_stats_roles_and_suggest():
+    from unittest.mock import patch
+    import app as app_module
+
+    client_a, _, _ = _get_authed_client(app_module, "role_a")
+    client_b, _, _ = _get_authed_client(app_module, "role_b")
+
+    res_join = client_a.post("/api/join", json={"mode": "extension", "platform": "Meet", "industry": "Manufacturing"})
+    assert res_join.status_code == 200
+    meeting_id = res_join.get_json()["session_id"]
+
+    lines = [
+        ("Speaker 1", "We offer enterprise predictive maintenance for CNC lines.", "Positive", "Value pitch"),
+        ("Speaker 2", "The quote feels high compared to our budget.", "Hesitant", "Customer hesitated on pricing"),
+        ("Speaker 1", "We can split milestones across Q3 and Q4.", "Enthusiastic", "Proposed phased rollout"),
+    ]
+    with patch("app.transcribe_chunk") as mock_tr, patch("app.gemini_client.analyze_line") as mock_al, patch("app.gemini_client.extract_topics", return_value=["Pricing"]):
+        for speaker, text, emo, insight in lines:
+            mock_tr.return_value = text
+            mock_al.return_value = {
+                "emotion": emo,
+                "emotion_confidence": 0.9,
+                "jargon_terms": [],
+                "insight": insight,
+            }
+            app_module.process_audio(meeting_id, b"audio-bytes", speaker=speaker)
+
+    state = app_module.state_manager.get(meeting_id)
+    stats = app_module.compute_speaker_stats(state["transcript"], state.get("speaker_roles"))
+    assert len(stats) == 2
+    by_speaker = {s["speaker"]: s for s in stats}
+    assert by_speaker["Speaker 1"]["line_count"] == 2
+    assert by_speaker["Speaker 1"]["talk_time_sec"] == 10.0
+    assert by_speaker["Speaker 2"]["line_count"] == 1
+    assert by_speaker["Speaker 2"]["talk_time_sec"] == 5.0
+    assert abs(by_speaker["Speaker 1"]["share_pct"] - 66.7) < 0.2
+    assert abs(by_speaker["Speaker 2"]["share_pct"] - 33.3) < 0.2
+    assert by_speaker["Speaker 1"]["emotion_trend"] == ["Positive", "Enthusiastic"]
+
+    # User B cannot update or suggest roles for User A's meeting
+    assert client_b.post(f"/api/meeting/{meeting_id}/roles", json={"roles": {"Speaker 1": "Sales"}}).status_code == 403
+    assert client_b.post(f"/api/meeting/{meeting_id}/roles/suggest").status_code == 403
+
+    # Invalid role rejected
+    bad_role = client_a.post(f"/api/meeting/{meeting_id}/roles", json={"roles": {"Speaker 1": "CEO"}})
+    assert bad_role.status_code == 400
+
+    # Suggest roles via mocked LLM helper
+    with patch("app.gemini_client.suggest_speaker_roles", return_value={"Speaker 1": "Sales", "Speaker 2": "Client"}):
+        sug_res = client_a.post(f"/api/meeting/{meeting_id}/roles/suggest")
+        assert sug_res.status_code == 200
+        sug_data = sug_res.get_json()
+        assert sug_data["suggested_roles"] == {"Speaker 1": "Sales", "Speaker 2": "Client"}
+        assert sug_data["speaker_roles"] == {"Speaker 1": "Sales", "Speaker 2": "Client"}
+
+    # User edits role manually
+    edit_res = client_a.post(f"/api/meeting/{meeting_id}/roles", json={"roles": {"Speaker 1": "Other", "Speaker 2": "Client"}})
+    assert edit_res.status_code == 200
+    edit_data = edit_res.get_json()
+    assert edit_data["speaker_roles"] == {"Speaker 1": "Other", "Speaker 2": "Client"}
+    assert app_module.db.get_speaker_roles(meeting_id) == {"Speaker 1": "Other", "Speaker 2": "Client"}
+
+
+def test_structured_report_parity_utc_and_escaping():
+    from datetime import datetime
+    from unittest.mock import patch
+    import app as app_module
+    import email_sender
+
+    client, _, _ = _get_authed_client(app_module, "parity")
+    res_join = client.post("/api/join", json={"mode": "extension", "platform": "Zoom", "industry": "Manufacturing"})
+    assert res_join.status_code == 200
+    meeting_id = res_join.get_json()["session_id"]
+
+    xss_speaker = 'Mallory <script>alert(1)</script>'
+    xss_insight = 'Hesitated <img src=x onerror=alert(2)>'
+    with patch("app.transcribe_chunk", return_value="Check OEE on CNC <script>bad()</script>"), \
+         patch("app.gemini_client.analyze_line", return_value={
+             "emotion": "Hesitant",
+             "emotion_confidence": 0.88,
+             "jargon_terms": [{"term": "OEE", "plain_english": "<script>xss</script>Overall Equipment Effectiveness"}],
+             "insight": xss_insight,
+         }), \
+         patch("app.gemini_client.extract_topics", return_value=["Topic <script>t</script>"]):
+        app_module.process_audio(meeting_id, b"audio-bytes", speaker=xss_speaker)
+
+    structured_summary = {
+        "summary": "Reviewed <script>alert(3)</script> production quote.",
+        "key_topics": ["CNC Pricing", "Lead Time"],
+        "decisions": ["Approve pilot & review <b>budget</b>"],
+        "action_items": [{"owner": "Alice <script>x</script>", "task": "Send revised quote", "deadline": "Friday"}],
+        "emotional_insights": "Customer paused <script>bad</script> at cost.",
+        "overall_sentiment": "Hesitant",
+    }
+
+    with patch("app.gemini_client.generate_summary", return_value=structured_summary), \
+         patch("app.gemini_client.suggest_speaker_roles", return_value={}), \
+         patch("app.email_sender.send_meeting_report", return_value=True) as mock_send:
+        end_res = client.post("/api/end", json={"session_id": meeting_id})
+        assert end_res.status_code == 200
+        end_data = end_res.get_json()
+        assert mock_send.called, "Extension session must send email report on end when email is configured"
+
+    sum_res = client.get(f"/api/meeting/{meeting_id}/summary")
+    assert sum_res.status_code == 200
+    hist_data = sum_res.get_json()
+
+    for field in ["summary", "key_topics", "decisions", "action_items", "emotional_insights", "overall_sentiment"]:
+        assert end_data[field] == structured_summary[field]
+        assert hist_data[field] == structured_summary[field]
+
+    assert len(end_data["speaker_stats"]) == 1
+    assert hist_data["speaker_stats"] == end_data["speaker_stats"]
+
+    # UTC timezone-aware timestamps check
+    meeting_row = app_module.db.get_meeting(meeting_id)
+    assert datetime.fromisoformat(meeting_row["created_at"]).tzinfo is not None
+    assert datetime.fromisoformat(meeting_row["ended_at"]).tzinfo is not None
+
+    # Email HTML escaping & parity check
+    email_html = email_sender.build_meeting_report_html(end_data)
+    assert "<script>" not in email_html
+    assert "<img " not in email_html
+    assert "&lt;script&gt;alert(3)&lt;/script&gt;" in email_html
+    assert "CNC Pricing" in email_html
+    assert "Approve pilot" in email_html
+    assert "Send revised quote" in email_html
+    assert "Hesitant" in email_html
+
+
+def test_topic_update_every_3_lines_and_upload_email():
+    import tempfile
+    from unittest.mock import patch
+    import app as app_module
+
+    client, user_email, _ = _get_authed_client(app_module, "topics")
+    res_join = client.post("/api/join", json={"mode": "mic", "platform": "Mic", "industry": "Manufacturing"})
+    assert res_join.status_code == 200
+    meeting_id = res_join.get_json()["session_id"]
+
+    with patch("app.transcribe_chunk", side_effect=[f"Sentence number {i}" for i in range(1, 7)]), \
+         patch("app.gemini_client.analyze_line", return_value={"emotion": "Neutral", "emotion_confidence": 0.8, "jargon_terms": [], "insight": "Note"}), \
+         patch("app.gemini_client.extract_topics", return_value=["Topic A", "Topic B"]) as mock_topics:
+        for i in range(1, 7):
+            app_module.process_audio(meeting_id, b"audio-bytes", speaker="Speaker 1")
+        # Line 1, line 3, line 6 => 3 calls for 6 lines (every 3 lines, not once per line and not every 10)
+        assert mock_topics.call_count == 3, f"Expected 3 topic updates across 6 lines, got {mock_topics.call_count}"
+
+    # Verify upload session sends email report when email is provided
+    upload_id = "upload-email-test-1"
+    user_row = app_module.db.get_user_by_email(user_email)
+    app_module.state_manager.create(upload_id, industry="Manufacturing", email=user_email, mode="upload", user_id=user_row["id"])
+    app_module.db.save_meeting(upload_id, platform="Audio Upload", industry="Manufacturing", email=user_email, user_id=user_row["id"])
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+        tmp_path = tf.name
+    sf.write(tmp_path, np.zeros(16000, dtype=np.float32), 16000)
+
+    with patch("app.transcribe_file", return_value=[{"start": 0.0, "end": 4.0, "text": "Final pricing looks approved."}]), \
+         patch("app.diarize_with_status", return_value=([{"start": 0.0, "end": 4.0, "speaker": "Speaker 1"}], None)), \
+         patch("app.assign_speakers", return_value=[{"start": 0.0, "end": 4.0, "speaker": "Speaker 1", "text": "Final pricing looks approved."}]), \
+         patch("app.gemini_client.analyze_line", return_value={"emotion": "Positive", "emotion_confidence": 0.9, "jargon_terms": [], "insight": "Approved"}), \
+         patch("app.gemini_client.extract_topics", return_value=["Pricing"]), \
+         patch("app.gemini_client.generate_summary", return_value={
+             "summary": "Approved pricing.",
+             "key_topics": ["Pricing"],
+             "decisions": ["Approved"],
+             "action_items": [{"owner": "Sales", "task": "Send invoice", "deadline": "Monday"}],
+             "emotional_insights": "Positive",
+             "overall_sentiment": "Positive",
+         }), \
+         patch("app.gemini_client.suggest_speaker_roles", return_value={}), \
+         patch("app.email_sender.send_meeting_report", return_value=True) as mock_upload_email:
+        app_module.process_uploaded_file(tmp_path, "Manufacturing", upload_id)
+        time.sleep(0.15)
+        assert mock_upload_email.called, "Uploaded audio session must send email report when recipient is configured"
+        assert mock_upload_email.call_args[0][0] == user_email
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("VibeNote AI Pipeline - Final Integration Testing")
@@ -656,6 +836,9 @@ if __name__ == "__main__":
         ("DB migration preserves existing meetings test", test_db_migration_preserves_existing_meetings),
         ("User isolation (REST & Socket.IO) test", test_user_isolation_rest_and_socket),
         ("Extension revocable token test", test_extension_revocable_token),
+        ("Speaker stats, roles & LLM suggest test", test_speaker_stats_roles_and_suggest),
+        ("Structured report parity, UTC & HTML escaping test", test_structured_report_parity_utc_and_escaping),
+        ("Topic updates every 3 lines & upload email test", test_topic_update_every_3_lines_and_upload_email),
         ("Frontend served at / & /api/health test", test_frontend_served_and_health_endpoint),
         ("Shared active sessions & idempotent /api/end test", test_shared_active_sessions_and_idempotent_end),
         ("Join mode validation & bot guard test", test_join_mode_validation_and_bot_guard),

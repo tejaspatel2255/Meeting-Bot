@@ -242,3 +242,44 @@ def generate_summary(full_transcript: str, emotions: list, industry: str) -> dic
     except Exception as e:
         print(f"Error in generate_summary: {e}. Returning safe default.", file=sys.stderr, flush=True)
         return default_response
+
+
+def suggest_speaker_roles(transcript_lines: list[dict], industry: str) -> dict[str, str]:
+    """
+    Suggests roles ('Sales', 'Client', or 'Other') for speakers based on dialogue context.
+    Returns empty dict if LLM is unavailable or fails.
+    """
+    speakers = []
+    for line in transcript_lines:
+        spk = (line.get("speaker") or "").strip()
+        if spk and spk not in speakers:
+            speakers.append(spk)
+    if not speakers:
+        return {}
+
+    sample_dialogue = "\n".join(
+        f"{l.get('speaker', 'Unknown')}: {l.get('text', '')}"
+        for l in transcript_lines[:20]
+    )
+    prompt = f"""
+    Classify each speaker in this '{industry}' meeting as exactly one of: "Sales", "Client", or "Other".
+    Speakers: {json.dumps(speakers)}
+    Transcript sample:
+    {sample_dialogue}
+
+    Return ONLY a JSON object mapping each speaker name to "Sales", "Client", or "Other".
+    """
+    try:
+        response_text = call_llm(prompt)
+        parsed = clean_and_parse_json(response_text)
+        if not isinstance(parsed, dict):
+            return {}
+        valid_roles = {"Sales", "Client", "Other"}
+        result = {}
+        for spk in speakers:
+            val = str(parsed.get(spk, "Other")).strip().title()
+            result[spk] = val if val in valid_roles else "Other"
+        return result
+    except Exception as e:
+        print(f"Error in suggest_speaker_roles: {e}", file=sys.stderr, flush=True)
+        return {}
