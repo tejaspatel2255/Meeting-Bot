@@ -109,10 +109,10 @@ def call_llm(prompt: str) -> str:
     raise RuntimeError("Both Groq and Gemini models failed or were not configured.")
 
 
-def analyze_line(text: str, speaker: str, industry: str) -> dict:
+def analyze_line(text: str, speaker: str, industry: str, custom_terms: list[dict] | dict | None = None) -> dict:
     """
-    Analyzes a single transcript line for emotion, jargon, and insights.
-    Returns structured JSON.
+    Analyzes a single transcript line for jargon and insights (plus optional LLM emotion fallback).
+    Never invents confidence scores when unconfigured.
     """
     prompt = f"""
     Analyze the following single line spoken by '{speaker}' in a meeting related to the '{industry}' industry.
@@ -122,7 +122,7 @@ def analyze_line(text: str, speaker: str, industry: str) -> dict:
     You must return ONLY a valid JSON object matching this structure exactly. Do not wrap in markdown tags or include explanations:
     {{
       "emotion": "Positive|Negative|Neutral|Confused|Hesitant|Enthusiastic",
-      "emotion_confidence": 0.85,
+      "emotion_confidence": null,
       "jargon_terms": [
         {{"term": "jargon word", "plain_english": "simple explanation"}}
       ],
@@ -131,28 +131,30 @@ def analyze_line(text: str, speaker: str, industry: str) -> dict:
     """
     default_response = {
         "emotion": "Neutral",
-        "emotion_confidence": 1.0,
+        "emotion_confidence": None,
         "jargon_terms": [],
-        "insight": ""
+        "insight": "",
     }
-    
+
+    llm_used = False
     try:
         response_text = call_llm(prompt)
         parsed = clean_and_parse_json(response_text)
+        llm_used = True
     except Exception as e:
         print(f"LLM call in analyze_line failed: {e}. Using safe default.", file=sys.stderr, flush=True)
         parsed = default_response.copy()
-        
-    # Ensure all required keys exist
+
     for key in ["emotion", "emotion_confidence", "jargon_terms", "insight"]:
         if key not in parsed:
             parsed[key] = default_response[key]
+    parsed["llm_used"] = llm_used
 
-    # Integrate local jargon database scanner as fallback/enhancement
+    # Integrate local JSON + custom user jargon database scanner
     try:
         from knowledge_base import scan_for_jargon
-        local_jargon = scan_for_jargon(text, industry)
-        
+        local_jargon = scan_for_jargon(text, industry, custom_terms=custom_terms)
+
         existing_terms = {t["term"].upper() for t in parsed.get("jargon_terms", []) if isinstance(t, dict) and "term" in t}
         for item in local_jargon:
             if item["term"].upper() not in existing_terms:

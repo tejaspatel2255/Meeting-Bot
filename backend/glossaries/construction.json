@@ -1,0 +1,102 @@
+{
+  "RFI": {
+    "full_form": "Request for Information",
+    "plain_english": "A formal process of requesting clarification on project blueprints, specifications, or contract agreements."
+  },
+  "BOQ": {
+    "full_form": "Bill of Quantities",
+    "plain_english": "A detailed document prepared by a quantity surveyor listing materials, parts, and labor costs needed for a project."
+  },
+  "Practical Completion": {
+    "full_form": "Practical Completion",
+    "plain_english": "The stage of construction where the project is sufficiently complete and safe to be occupied and used by the owner."
+  },
+  "Retention": {
+    "full_form": "Retention",
+    "plain_english": "A percentage of the contract value held back by the client to ensure the contractor fixes any future construction defects."
+  },
+  "Snagging": {
+    "full_form": "Snagging",
+    "plain_english": "The process of identifying minor defects, errors, or unfinished details at the final stages of a construction project."
+  },
+  "CDM": {
+    "full_form": "Construction Design and Management",
+    "plain_english": "Regulations governing the safety, health, and welfare requirements of construction projects."
+  },
+  "Prelims": {
+    "full_form": "Preliminaries",
+    "plain_english": "Costs in a construction contract for overheads, administration, scaffolding, and site setup that are not physical building works."
+  },
+  "PC Sum": {
+    "full_form": "Prime Cost Sum",
+    "plain_english": "An allowance in a contract for the cost of buying specific materials or services to be decided during construction."
+  },
+  "NEC": {
+    "full_form": "New Engineering Contract",
+    "plain_english": "A standard suite of contracts designed to promote collaboration, partnerships, and efficient project management."
+  },
+  "JCT": {
+    "full_form": "Joint Contracts Tribunal",
+    "plain_english": "A standard contract template used in the UK to clear up responsibilities, costs, and terms between builders and clients."
+  },
+  "Float": {
+    "full_form": "Float",
+    "plain_english": "The amount of time that a construction task can be delayed without delaying the final project completion date."
+  },
+  "Critical Path": {
+    "full_form": "Critical Path Method",
+    "plain_english": "The sequence of critical tasks in a project schedule that determines the minimum total time required to finish construction."
+  },
+  "Defects Liability": {
+    "full_form": "Defects Liability Period",
+    "plain_english": "A set timeframe after completion during which the contractor is legally obligated to fix any defects that appear."
+  },
+  "Dayworks": {
+    "full_form": "Dayworks",
+    "plain_english": "A method of billing for work based on the actual hours of labor and materials used, rather than predefined contract rates."
+  },
+  "Enabling Works": {
+    "full_form": "Enabling Works",
+    "plain_english": "Preparatory site activities (like demolition, excavation, or utility diversion) carried out before main construction begins."
+  },
+  "Variation Order": {
+    "full_form": "Variation Order",
+    "plain_english": "A written instruction or change order modifying the agreed scope, design, schedule, or cost of construction works."
+  },
+  "MEP": {
+    "full_form": "Mechanical, Electrical, and Plumbing",
+    "plain_english": "The building systems covering HVAC, power distribution, lighting, water supply, and drainage."
+  },
+  "BIM": {
+    "full_form": "Building Information Modeling",
+    "plain_english": "A shared 3D digital model holding geometry, materials, and scheduling data across the building lifecycle."
+  },
+  "Submittal": {
+    "full_form": "Submittal",
+    "plain_english": "Shop drawings, material samples, or product data sheets sent by a contractor to the architect or engineer for approval before installation."
+  },
+  "Liquidated Damages": {
+    "full_form": "Liquidated Damages",
+    "plain_english": "Pre-agreed daily or weekly penalty payments a contractor owes if construction finishes past the contractual deadline."
+  },
+  "Valuations": {
+    "full_form": "Interim Valuations",
+    "plain_english": "Periodic assessments of completed site work used to calculate stage payments owed to the contractor."
+  },
+  "Punch List": {
+    "full_form": "Punch List",
+    "plain_english": "A checklist of minor repairs or incomplete items that must be resolved before final sign-off and release of retention."
+  },
+  "As-Built Drawings": {
+    "full_form": "As-Built Drawings",
+    "plain_english": "Revised blueprints reflecting exact field measurements and changes made during actual construction."
+  },
+  "Method Statement": {
+    "full_form": "Method Statement / RAMS",
+    "plain_english": "A document detailing how a high-risk construction task will be carried out safely, alongside its risk assessment."
+  },
+  "Handover": {
+    "full_form": "Handover",
+    "plain_english": "Formal transfer of the completed building, keys, warranties, and O&M manuals from the contractor to the client."
+  }
+}

@@ -42,3 +42,6 @@ class Config:
     WHISPER_UPLOAD_MODEL = os.environ.get("WHISPER_UPLOAD_MODEL", "base")
     WHISPER_CPU_THREADS = int(os.environ.get("WHISPER_CPU_THREADS", "4"))
     QUEUE_BEHIND_THRESHOLD = int(os.environ.get("QUEUE_BEHIND_THRESHOLD", "2"))
+
+    # CPU-only Speech & Text Emotion Settings (ONNX INT8)
+    ENABLE_LIVE_AUDIO_EMOTION = os.environ.get("ENABLE_LIVE_AUDIO_EMOTION", "True").lower() in ("true", "1", "yes")

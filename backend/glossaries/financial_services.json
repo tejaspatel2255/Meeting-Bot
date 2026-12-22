@@ -1,0 +1,102 @@
+{
+  "AUM": {
+    "full_form": "Assets Under Management",
+    "plain_english": "The total market value of all financial assets that a firm or financial institution manages on behalf of its clients."
+  },
+  "NAV": {
+    "full_form": "Net Asset Value",
+    "plain_english": "The value of an entity's assets minus its liabilities, typically used to measure the price per share of a mutual fund."
+  },
+  "KYC": {
+    "full_form": "Know Your Customer",
+    "plain_english": "A mandatory process of verifying the identity of clients to prevent financial crimes like money laundering."
+  },
+  "MiFID": {
+    "full_form": "Markets in Financial Instruments Directive",
+    "plain_english": "A European regulation designed to protect investors and standardize financial disclosures across financial markets."
+  },
+  "Drawdown": {
+    "full_form": "Drawdown",
+    "plain_english": "The peak-to-trough decline of an investment value, or the act of requesting committed funds from private equity investors."
+  },
+  "Alpha": {
+    "full_form": "Alpha",
+    "plain_english": "A measure of an investment portfolio's performance compared to a market benchmark, representing the value added by active management."
+  },
+  "Beta": {
+    "full_form": "Beta",
+    "plain_english": "A measure of an asset's volatility and risk compared to the overall movement of the financial market."
+  },
+  "EBITDA": {
+    "full_form": "Earnings Before Interest, Taxes, Depreciation, and Amortization",
+    "plain_english": "A key metric used to evaluate a company's operating performance by stripping out financing, tax, and accounting decisions."
+  },
+  "IRR": {
+    "full_form": "Internal Rate of Return",
+    "plain_english": "The annual rate of growth that an investment is expected to generate, used to calculate profitability of capital projects."
+  },
+  "WACC": {
+    "full_form": "Weighted Average Cost of Capital",
+    "plain_english": "The average rate of return a company is expected to pay to all its security holders to finance its assets."
+  },
+  "Due Diligence": {
+    "full_form": "Due Diligence",
+    "plain_english": "An investigation or audit of a financial investment or transaction to confirm all material facts and details."
+  },
+  "Mark to Market": {
+    "full_form": "Mark to Market",
+    "plain_english": "An accounting method that values financial assets and liabilities based on their current, real-time market prices."
+  },
+  "Liquidity": {
+    "full_form": "Liquidity",
+    "plain_english": "The ease and speed with which an asset can be converted into cash without affecting its market price."
+  },
+  "Hedge": {
+    "full_form": "Hedging",
+    "plain_english": "An investment strategy designed to offset or reduce the risk of adverse price movements in an asset."
+  },
+  "Covenant": {
+    "full_form": "Covenant",
+    "plain_english": "A legally binding agreement or condition in a loan contract that the borrower must maintain (like a minimum debt ratio)."
+  },
+  "AML": {
+    "full_form": "Anti-Money Laundering",
+    "plain_english": "Laws, controls, and transaction-monitoring procedures designed to detect and prevent disguised illicit funds."
+  },
+  "PEP": {
+    "full_form": "Politically Exposed Person",
+    "plain_english": "A high-profile public official or close associate requiring enhanced compliance screening under AML rules."
+  },
+  "Basis Points": {
+    "full_form": "Basis Points / bps",
+    "plain_english": "A unit equal to 1/100th of 1% (0.01%), used to quote small changes in interest rates or yields without ambiguity."
+  },
+  "Sharpe Ratio": {
+    "full_form": "Sharpe Ratio",
+    "plain_english": "A measure of risk-adjusted return comparing an investment's excess return against its volatility."
+  },
+  "VaR": {
+    "full_form": "Value at Risk",
+    "plain_english": "A statistical estimate of the maximum potential portfolio loss over a given period at a chosen confidence level."
+  },
+  "Yield Curve": {
+    "full_form": "Yield Curve",
+    "plain_english": "A chart plotting bond interest rates across maturities, often watched as an indicator of economic expectations."
+  },
+  "Term Sheet": {
+    "full_form": "Term Sheet",
+    "plain_english": "A non-binding outline of key commercial and legal terms proposed for an investment, loan, or acquisition."
+  },
+  "Cap Table": {
+    "full_form": "Capitalization Table",
+    "plain_english": "A ledger showing ownership stakes, share classes, options, and dilution across a company's investors and founders."
+  },
+  "Escrow": {
+    "full_form": "Escrow",
+    "plain_english": "A neutral third-party holding arrangement that releases funds or assets only when specified contractual conditions are met."
+  },
+  "Fiduciary Duty": {
+    "full_form": "Fiduciary Duty",
+    "plain_english": "A legal obligation requiring an advisor or asset manager to act strictly in the client's best financial interest."
+  }
+}

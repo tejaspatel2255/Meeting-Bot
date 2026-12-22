@@ -114,6 +114,20 @@ class Database:
                     created_at TEXT,
                     FOREIGN KEY (meeting_id) REFERENCES meetings(meeting_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS custom_glossary_terms (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    industry TEXT NOT NULL,
+                    term TEXT NOT NULL,
+                    full_form TEXT,
+                    plain_english TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, industry, term),
+                    FOREIGN KEY (user_id) REFERENCES users(id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_custom_glossary_user ON custom_glossary_terms(user_id, industry);
             """)
             self._migrate_schema(conn)
 
@@ -189,6 +203,111 @@ class Database:
         with self._lock:
             with self._get_conn() as conn:
                 conn.execute("UPDATE api_tokens SET revoked=1 WHERE user_id=?", (int(user_id),))
+
+    # Custom User Glossary operations
+    def list_custom_glossary_terms(self, user_id: int, industry: str | None = None) -> list[dict]:
+        with self._get_conn() as conn:
+            if industry:
+                norm_ind = industry.strip().lower().replace(" ", "_")
+                rows = conn.execute(
+                    "SELECT * FROM custom_glossary_terms WHERE user_id=? AND industry=? ORDER BY LOWER(term) ASC",
+                    (int(user_id), norm_ind),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM custom_glossary_terms WHERE user_id=? ORDER BY industry ASC, LOWER(term) ASC",
+                    (int(user_id),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_custom_glossary_term(self, term_id: int) -> dict | None:
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM custom_glossary_terms WHERE id=?",
+                (int(term_id),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def add_custom_glossary_term(
+        self,
+        user_id: int,
+        industry: str,
+        term: str,
+        full_form: str,
+        plain_english: str,
+    ) -> dict:
+        norm_ind = industry.strip().lower().replace(" ", "_")
+        clean_term = term.strip()
+        clean_full = (full_form or clean_term).strip() or clean_term
+        clean_def = plain_english.strip()
+        now = _utc_now_iso()
+        with self._lock:
+            with self._get_conn() as conn:
+                existing = conn.execute(
+                    "SELECT id FROM custom_glossary_terms WHERE user_id=? AND industry=? AND LOWER(term)=LOWER(?)",
+                    (int(user_id), norm_ind, clean_term),
+                ).fetchone()
+                if existing:
+                    raise ValueError(f"Term '{clean_term}' already exists for this industry.")
+                cur = conn.execute(
+                    """
+                    INSERT INTO custom_glossary_terms
+                    (user_id, industry, term, full_form, plain_english, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (int(user_id), norm_ind, clean_term, clean_full, clean_def, now, now),
+                )
+                row_id = cur.lastrowid
+                row = conn.execute("SELECT * FROM custom_glossary_terms WHERE id=?", (row_id,)).fetchone()
+                return dict(row)
+
+    def update_custom_glossary_term(
+        self,
+        term_id: int,
+        user_id: int,
+        industry: str | None = None,
+        term: str | None = None,
+        full_form: str | None = None,
+        plain_english: str | None = None,
+    ) -> dict | None:
+        now = _utc_now_iso()
+        with self._lock:
+            with self._get_conn() as conn:
+                row = conn.execute(
+                    "SELECT * FROM custom_glossary_terms WHERE id=? AND user_id=?",
+                    (int(term_id), int(user_id)),
+                ).fetchone()
+                if not row:
+                    return None
+                new_ind = (industry or row["industry"]).strip().lower().replace(" ", "_")
+                new_term = (term if term is not None else row["term"]).strip()
+                new_full = (full_form if full_form is not None else row["full_form"] or new_term).strip() or new_term
+                new_def = (plain_english if plain_english is not None else row["plain_english"]).strip()
+                conflict = conn.execute(
+                    "SELECT id FROM custom_glossary_terms WHERE user_id=? AND industry=? AND LOWER(term)=LOWER(?) AND id!=?",
+                    (int(user_id), new_ind, new_term, int(term_id)),
+                ).fetchone()
+                if conflict:
+                    raise ValueError(f"Term '{new_term}' already exists for this industry.")
+                conn.execute(
+                    """
+                    UPDATE custom_glossary_terms
+                    SET industry=?, term=?, full_form=?, plain_english=?, updated_at=?
+                    WHERE id=? AND user_id=?
+                    """,
+                    (new_ind, new_term, new_full, new_def, now, int(term_id), int(user_id)),
+                )
+                updated = conn.execute("SELECT * FROM custom_glossary_terms WHERE id=?", (int(term_id),)).fetchone()
+                return dict(updated) if updated else None
+
+    def delete_custom_glossary_term(self, term_id: int, user_id: int) -> bool:
+        with self._lock:
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "DELETE FROM custom_glossary_terms WHERE id=? AND user_id=?",
+                    (int(term_id), int(user_id)),
+                )
+                return cur.rowcount > 0
 
     def save_meeting(self, meeting_id, platform, industry, email=None, user_id=None, speaker_roles=None):
         with self._lock:

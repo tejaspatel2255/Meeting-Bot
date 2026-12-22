@@ -662,7 +662,10 @@ def test_speaker_stats_roles_and_suggest():
         ("Speaker 2", "The quote feels high compared to our budget.", "Hesitant", "Customer hesitated on pricing"),
         ("Speaker 1", "We can split milestones across Q3 and Q4.", "Enthusiastic", "Proposed phased rollout"),
     ]
-    with patch("app.transcribe_chunk") as mock_tr, patch("app.gemini_client.analyze_line") as mock_al, patch("app.gemini_client.extract_topics", return_value=["Pricing"]):
+    with patch("app.transcribe_chunk") as mock_tr, \
+         patch("app.gemini_client.analyze_line") as mock_al, \
+         patch("app.gemini_client.extract_topics", return_value=["Pricing"]), \
+         patch("app.emotion_analyzer.analyze_text_emotion", return_value=None):
         for speaker, text, emo, insight in lines:
             mock_tr.return_value = text
             mock_al.return_value = {
@@ -670,6 +673,7 @@ def test_speaker_stats_roles_and_suggest():
                 "emotion_confidence": 0.9,
                 "jargon_terms": [],
                 "insight": insight,
+                "llm_used": True,
             }
             app_module.process_audio(meeting_id, b"audio-bytes", speaker=speaker)
 
@@ -825,6 +829,135 @@ def test_topic_update_every_3_lines_and_upload_email():
         assert mock_upload_email.call_args[0][0] == user_email
 
 
+def test_hf_emotion_models_and_label_mapping():
+    import emotion_analyzer
+
+    # 1. Verify label mapping tables
+    assert emotion_analyzer.map_audio_label("HAP") == "Positive"
+    assert emotion_analyzer.map_audio_label("ANG") == "Negative"
+    assert emotion_analyzer.map_audio_label("SAD") == "Negative"
+    assert emotion_analyzer.map_audio_label("FEA") == "Negative"
+    assert emotion_analyzer.map_audio_label("DIS") == "Negative"
+    assert emotion_analyzer.map_audio_label("NEU") == "Neutral"
+    assert emotion_analyzer.map_audio_label("CAL") == "Neutral"
+    assert emotion_analyzer.map_audio_label("SUR") == "Neutral"
+
+    assert emotion_analyzer.map_text_label("confusion") == "Confused"
+    assert emotion_analyzer.map_text_label("nervousness") == "Hesitant"
+    assert emotion_analyzer.map_text_label("embarrassment") == "Hesitant"
+    assert emotion_analyzer.map_text_label("excitement") == "Enthusiastic"
+    assert emotion_analyzer.map_text_label("joy") == "Positive"
+    assert emotion_analyzer.map_text_label("anger") == "Negative"
+    assert emotion_analyzer.map_text_label("neutral") == "Neutral"
+
+    # 2. Unsupported audio labels (Confused, Hesitant, Enthusiastic) explicitly defer to text
+    for unsupported in ("Confused", "Hesitant", "Enthusiastic"):
+        combined = emotion_analyzer.combine_emotions(
+            {"emotion": "Neutral", "confidence": 0.72, "raw_label": "NEU"},
+            {"emotion": unsupported, "confidence": 0.64, "raw_label": "confusion"},
+        )
+        assert combined["emotion"] == unsupported
+        assert combined["emotion_confidence"] == 0.64
+        assert combined["emotion_source"] == "text_only_audio_unsupported"
+        assert "does not output" in combined["note"]
+
+    # 3. Never invent confidence scores when models didn't run
+    empty_res = emotion_analyzer.combine_emotions(None, None)
+    assert empty_res["emotion"] == "Neutral"
+    assert empty_res["emotion_confidence"] is None
+    assert empty_res["emotion_source"] == "unavailable"
+
+    # 4. Real CPU ONNX inference (if cached on disk)
+    confused_res = emotion_analyzer.analyze_text_emotion("I am completely confused about this invoice total.")
+    assert confused_res is not None
+    assert confused_res["emotion"] == "Confused", f"Expected Confused, got {confused_res}"
+    assert 0.0 < confused_res["confidence"] <= 1.0
+
+    # Real 5-second speech clip emotion inference
+    clip_path = os.path.join(
+        r"C:\Users\HP\.gemini\antigravity\brain\1833ddd0-8fc1-4a20-a3b3-8e05bc0d1ec6\scratch",
+        "clip_5s.webm",
+    )
+    if os.path.exists(clip_path):
+        import transcriber
+        t0 = time.time()
+        arr = transcriber.decode_chunk_to_16k_mono(open(clip_path, "rb").read())
+        audio_res = emotion_analyzer.analyze_audio_emotion(arr)
+        elapsed = time.time() - t0
+        assert audio_res is not None
+        assert audio_res["emotion"] in ("Positive", "Negative", "Neutral")
+        assert 0.0 < audio_res["confidence"] <= 1.0
+        assert elapsed < 4.5, f"5s audio emotion took too long: {elapsed:.2f}s"
+
+
+def test_json_glossaries_and_custom_crud_live_scan():
+    from unittest.mock import patch
+    import app as app_module
+    import knowledge_base
+
+    # 1. All 3 vertical JSON files loaded and expanded
+    knowledge_base.reload_glossaries()
+    for ind in ("manufacturing", "construction", "financial_services"):
+        terms = knowledge_base.get_all_terms(ind)
+        assert len(terms) >= 25, f"Expected expanded glossary >= 25 terms for {ind}, got {len(terms)}"
+    assert knowledge_base.lookup("MTBF", "manufacturing") is not None
+    assert knowledge_base.lookup("BIM", "construction") is not None
+    assert knowledge_base.lookup("AML", "financial services") is not None
+
+    # 2. User-scoped CRUD + ownership isolation + live scan usage
+    client_a, _, _ = _get_authed_client(app_module, "gloss_a")
+    client_b, _, _ = _get_authed_client(app_module, "gloss_b")
+
+    res_list = client_a.get("/api/glossary?industry=manufacturing")
+    assert res_list.status_code == 200
+    assert len(res_list.get_json()["terms"]) >= 25
+
+    res_add = client_a.post("/api/glossary", json={
+        "industry": "manufacturing",
+        "term": "VibeMetric",
+        "full_form": "Vibration Efficiency Metric",
+        "plain_english": "Measures real-time spindle vibration health on CNC machines.",
+    })
+    assert res_add.status_code == 201
+    term_id = res_add.get_json()["term"]["id"]
+
+    # Duplicate rejected
+    res_dup = client_a.post("/api/glossary", json={
+        "industry": "manufacturing",
+        "term": "vibemetric",
+        "plain_english": "Duplicate test",
+    })
+    assert res_dup.status_code == 409
+
+    # User B cannot edit or delete User A's term
+    assert client_b.put(f"/api/glossary/{term_id}", json={"plain_english": "Hijack"}).status_code == 403
+    assert client_b.delete(f"/api/glossary/{term_id}").status_code == 403
+
+    # User A edits custom term -> live transcript line automatically picks it up
+    res_edit = client_a.put(f"/api/glossary/{term_id}", json={
+        "plain_english": "Updated spindle vibration health KPI."
+    })
+    assert res_edit.status_code == 200
+
+    res_join = client_a.post("/api/join", json={"mode": "mic", "platform": "Mic", "industry": "manufacturing"})
+    assert res_join.status_code == 200
+    meeting_id = res_join.get_json()["session_id"]
+
+    with patch("app.transcribe_chunk", return_value="Check the VibeMetric reading before shift change."), \
+         patch("app.gemini_client.call_llm", side_effect=RuntimeError("No LLM")):
+        line = app_module.process_audio(meeting_id, b"audio-bytes", speaker="You")
+        assert line is not None
+        terms_detected = [jt["term"] for jt in line["jargon_terms"]]
+        assert "VibeMetric" in terms_detected, f"Expected custom term VibeMetric in {line['jargon_terms']}"
+        assert any("Updated spindle vibration health KPI." in jt["plain_english"] for jt in line["jargon_terms"])
+
+    db_lines = app_module.db.get_transcript(meeting_id)
+    assert any(jt["term"] == "VibeMetric" for jt in db_lines[0]["jargon_terms"])
+
+    assert client_a.delete(f"/api/glossary/{term_id}").status_code == 200
+    assert client_a.delete(f"/api/glossary/{term_id}").status_code == 404
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("VibeNote AI Pipeline - Final Integration Testing")
@@ -836,6 +969,8 @@ if __name__ == "__main__":
         ("DB migration preserves existing meetings test", test_db_migration_preserves_existing_meetings),
         ("User isolation (REST & Socket.IO) test", test_user_isolation_rest_and_socket),
         ("Extension revocable token test", test_extension_revocable_token),
+        ("HF emotion models, label mapping & no fake confidence test", test_hf_emotion_models_and_label_mapping),
+        ("JSON glossaries & custom CRUD live scan test", test_json_glossaries_and_custom_crud_live_scan),
         ("Speaker stats, roles & LLM suggest test", test_speaker_stats_roles_and_suggest),
         ("Structured report parity, UTC & HTML escaping test", test_structured_report_parity_utc_and_escaping),
         ("Topic updates every 3 lines & upload email test", test_topic_update_every_3_lines_and_upload_email),

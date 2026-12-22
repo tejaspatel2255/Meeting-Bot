@@ -117,6 +117,9 @@ WHISPER_UPLOAD_MODEL=base
 WHISPER_CPU_THREADS=4
 QUEUE_BEHIND_THRESHOLD=2
 
+# CPU-only Speech & Text Emotion Analysis (ONNX INT8)
+ENABLE_LIVE_AUDIO_EMOTION=True
+
 # Local Model Cache Paths (defaults to backend/.cache inside project folder on D: drive)
 HF_HOME=./.cache/huggingface
 TORCH_HOME=./.cache/torch

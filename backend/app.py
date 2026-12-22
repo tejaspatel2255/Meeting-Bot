@@ -27,8 +27,11 @@ from transcriber import (
     transcribe_file,
     assign_speakers,
     load_models_at_startup,
+    decode_chunk_to_16k_mono,
+    decode_file_to_16k_mono,
 )
 from speaker import diarize, diarize_with_status
+import emotion_analyzer
 import gemini_client
 import knowledge_base
 from bot import bot_launcher
@@ -260,10 +263,39 @@ def compute_speaker_stats(
     return result
 
 
+def _analyze_line_with_emotion(
+    state: dict | None,
+    text: str,
+    speaker: str,
+    industry: str,
+    audio_16k=None,
+) -> tuple[dict, dict]:
+    """
+    Combines local CPU Hugging Face speech + text emotion models with jargon scanning
+    (including the meeting owner's custom glossary) and LLM insight extraction.
+    """
+    user_id = state.get("user_id") if state else None
+    custom_terms = db.list_custom_glossary_terms(user_id, industry) if user_id else None
+
+    analysis = gemini_client.analyze_line(text, speaker, industry, custom_terms=custom_terms)
+    audio_emo = emotion_analyzer.analyze_audio_emotion(audio_16k)
+    text_emo = emotion_analyzer.analyze_text_emotion(text)
+
+    llm_emo = analysis.get("emotion") if analysis.get("llm_used") else None
+    llm_conf = analysis.get("emotion_confidence") if analysis.get("llm_used") else None
+    combined = emotion_analyzer.combine_emotions(
+        audio_emo,
+        text_emo,
+        llm_emotion=llm_emo,
+        llm_confidence=llm_conf,
+    )
+    return combined, analysis
+
+
 def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker") -> dict | None:
     """
     Shared audio processing pipeline for mic, extension, and meeting bot audio:
-    transcribes, runs emotion/jargon analysis, updates state, saves to DB, and emits SocketIO events.
+    transcribes, runs HF voice+text emotion and jargon analysis, updates state, saves to DB, and emits SocketIO events.
     """
     state = state_manager.get(session_id)
     if not state or not audio_bytes:
@@ -279,8 +311,16 @@ def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker")
     sec_part = elapsed_sec % 60
     timestamp = f"{min_part}:{sec_part:02d}"
 
-    analysis = gemini_client.analyze_line(real_text, speaker, state["industry"])
-    emotion = analysis.get("emotion", "Neutral")
+    audio_16k = (
+        decode_chunk_to_16k_mono(audio_bytes)
+        if Config.ENABLE_LIVE_AUDIO_EMOTION and len(audio_bytes) >= 100
+        else None
+    )
+    emo_res, analysis = _analyze_line_with_emotion(
+        state, real_text, speaker, state["industry"], audio_16k=audio_16k
+    )
+    emotion = emo_res.get("emotion", "Neutral")
+    emotion_confidence = emo_res.get("emotion_confidence")
     insight = analysis.get("insight", "")
     jargon_terms = analysis.get("jargon_terms", [])
 
@@ -291,6 +331,10 @@ def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker")
         "timestamp": timestamp,
         "duration_sec": 5.0,
         "emotion": emotion,
+        "emotion_confidence": emotion_confidence,
+        "audio_emotion": emo_res.get("audio_emotion"),
+        "text_emotion": emo_res.get("text_emotion"),
+        "emotion_source": emo_res.get("emotion_source"),
         "insight": insight,
         "jargon_terms": jargon_terms,
         "real_speech": True
@@ -546,6 +590,8 @@ def process_uploaded_file(file_path, industry, meeting_id):
                 "speaker": seg.get("speaker", "Unknown"),
                 "text": text,
                 "timestamp": timestamp,
+                "start": start_f,
+                "end": end_f,
                 "duration_sec": max(0.0, end_f - start_f),
             })
 
@@ -574,7 +620,13 @@ def process_uploaded_file(file_path, industry, meeting_id):
         if whisper_segments:
             socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "analyzing", "message": "Analyzing transcript and generating summary..."}, room=meeting_id)
 
-        # 2. For each segment: runs analyze_line + scan_for_jargon
+        full_audio_16k = (
+            decode_file_to_16k_mono(file_path)
+            if segments and Config.ENABLE_LIVE_AUDIO_EMOTION
+            else None
+        )
+
+        # 2. For each segment: runs HF voice+text emotion + analyze_line + scan_for_jargon
         for idx, seg in enumerate(segments):
             state = state_manager.get(meeting_id)
             if not state or not state["active"]:
@@ -586,8 +638,18 @@ def process_uploaded_file(file_path, industry, meeting_id):
             timestamp = seg["timestamp"]
             duration_sec = seg["duration_sec"]
 
-            analysis = gemini_client.analyze_line(text, speaker, industry)
-            emotion = analysis.get("emotion", "Neutral")
+            seg_audio = None
+            if full_audio_16k is not None and full_audio_16k.size > 0:
+                s_idx = max(0, int(seg.get("start", 0.0) * 16000))
+                e_idx = min(full_audio_16k.size, int(seg.get("end", 0.0) * 16000))
+                if e_idx > s_idx:
+                    seg_audio = full_audio_16k[s_idx:e_idx]
+
+            emo_res, analysis = _analyze_line_with_emotion(
+                state, text, speaker, industry, audio_16k=seg_audio
+            )
+            emotion = emo_res.get("emotion", "Neutral")
+            emotion_confidence = emo_res.get("emotion_confidence")
             insight = analysis.get("insight", "")
             jargon_terms = analysis.get("jargon_terms", [])
 
@@ -599,6 +661,10 @@ def process_uploaded_file(file_path, industry, meeting_id):
                 "timestamp": timestamp,
                 "duration_sec": duration_sec,
                 "emotion": emotion,
+                "emotion_confidence": emotion_confidence,
+                "audio_emotion": emo_res.get("audio_emotion"),
+                "text_emotion": emo_res.get("text_emotion"),
+                "emotion_source": emo_res.get("emotion_source"),
                 "insight": insight,
                 "jargon_terms": jargon_terms
             }
@@ -677,6 +743,8 @@ def health_status():
         "engine": "Flask + Flask-SocketIO (threading)",
         "models_loaded": {
             "whisper": f"faster-whisper (live={Config.WHISPER_LIVE_MODEL}, upload={Config.WHISPER_UPLOAD_MODEL}, device=cpu, compute_type=int8)",
+            "audio_emotion": f"{emotion_analyzer.AUDIO_EMOTION_REPO} (int8, cpu)",
+            "text_emotion": f"{emotion_analyzer.TEXT_EMOTION_REPO} (int8, cpu)",
             "gemini": gemini_client.get_gemini_configured(),
             "groq": gemini_client.get_groq_client() is not None
         }
@@ -1168,6 +1236,101 @@ def api_suggest_speaker_roles(meeting_id):
     return jsonify({"status": "success", "suggested_roles": suggested, "speaker_roles": merged, "speaker_stats": stats})
 
 
+# Custom Industry Glossary Endpoints (Authenticated & User-Scoped)
+
+@app.route('/api/glossary', methods=['GET'])
+@login_required
+def api_get_glossary():
+    industry = knowledge_base.normalize_industry(request.args.get("industry") or "manufacturing")
+    if industry not in knowledge_base.SUPPORTED_INDUSTRIES:
+        return jsonify({"status": "error", "message": f"Unsupported industry '{industry}'."}), 400
+    custom_terms = db.list_custom_glossary_terms(current_user.id, industry)
+    entries = knowledge_base.get_glossary_entries(industry, custom_terms)
+    return jsonify({
+        "status": "success",
+        "industry": industry,
+        "terms": entries,
+        "custom_terms": custom_terms,
+    })
+
+
+@app.route('/api/glossary', methods=['POST'])
+@login_required
+def api_add_glossary_term():
+    data = request.get_json(silent=True) or {}
+    industry = knowledge_base.normalize_industry(data.get("industry") or "manufacturing")
+    term = (data.get("term") or "").strip()
+    full_form = (data.get("full_form") or term).strip()
+    plain_english = (data.get("plain_english") or "").strip()
+
+    if industry not in knowledge_base.SUPPORTED_INDUSTRIES:
+        return jsonify({"status": "error", "message": f"Unsupported industry '{industry}'."}), 400
+    if not term or not plain_english:
+        return jsonify({"status": "error", "message": "Term and plain English definition are required."}), 400
+
+    try:
+        created = db.add_custom_glossary_term(
+            user_id=current_user.id,
+            industry=industry,
+            term=term,
+            full_form=full_form,
+            plain_english=plain_english,
+        )
+        return jsonify({"status": "success", "term": created}), 201
+    except ValueError as ve:
+        return jsonify({"status": "error", "message": str(ve)}), 409
+
+
+@app.route('/api/glossary/<int:term_id>', methods=['PUT'])
+@login_required
+def api_update_glossary_term(term_id: int):
+    existing = db.get_custom_glossary_term(term_id)
+    if not existing:
+        return jsonify({"status": "error", "message": "Glossary term not found."}), 404
+    if int(existing["user_id"]) != int(current_user.id):
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
+
+    data = request.get_json(silent=True) or {}
+    industry = data.get("industry")
+    if industry is not None:
+        industry = knowledge_base.normalize_industry(industry)
+        if industry not in knowledge_base.SUPPORTED_INDUSTRIES:
+            return jsonify({"status": "error", "message": f"Unsupported industry '{industry}'."}), 400
+
+    term = data.get("term")
+    if term is not None and not str(term).strip():
+        return jsonify({"status": "error", "message": "Term cannot be empty."}), 400
+    plain_english = data.get("plain_english")
+    if plain_english is not None and not str(plain_english).strip():
+        return jsonify({"status": "error", "message": "Definition cannot be empty."}), 400
+
+    try:
+        updated = db.update_custom_glossary_term(
+            term_id=term_id,
+            user_id=current_user.id,
+            industry=industry,
+            term=term,
+            full_form=data.get("full_form"),
+            plain_english=plain_english,
+        )
+        return jsonify({"status": "success", "term": updated})
+    except ValueError as ve:
+        return jsonify({"status": "error", "message": str(ve)}), 409
+
+
+@app.route('/api/glossary/<int:term_id>', methods=['DELETE'])
+@login_required
+def api_delete_glossary_term(term_id: int):
+    existing = db.get_custom_glossary_term(term_id)
+    if not existing:
+        return jsonify({"status": "error", "message": "Glossary term not found."}), 404
+    if int(existing["user_id"]) != int(current_user.id):
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
+
+    db.delete_custom_glossary_term(term_id, current_user.id)
+    return jsonify({"status": "success"})
+
+
 @app.route('/api/bot/status/<meeting_id>', methods=['GET'])
 @login_required
 def api_bot_status(meeting_id):
@@ -1320,5 +1483,6 @@ if __name__ == '__main__':
     port = Config.PORT
     debug = Config.DEBUG
     load_models_at_startup()
+    emotion_analyzer.load_emotion_models_at_startup()
     print(f"Starting VibeNote Backend Server on port {port}...", flush=True)
     socketio.run(app, host='0.0.0.0', port=port, debug=debug, allow_unsafe_werkzeug=True)

@@ -298,23 +298,20 @@
             font-weight: 600;
         }
 
-        .jargon-highlight:hover::after {
-            content: attr(data-tooltip);
-            position: absolute;
-            bottom: 130%;
-            left: 50%;
-            transform: translateX(-50%);
+        #floatingJargonTooltip {
+            position: fixed;
+            display: none;
             background: #111827;
             color: #f3f4f6;
             padding: 8px 12px;
             border-radius: 6px;
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            font-size: 11px;
-            white-space: normal;
-            width: 220px;
-            z-index: 100;
-            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.6);
-            line-height: 1.4;
+            border: 1px solid rgba(6, 182, 212, 0.45);
+            font-size: 11.5px;
+            max-width: 280px;
+            z-index: 10050;
+            pointer-events: none;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.65);
+            line-height: 1.45;
             font-weight: 400;
         }
 
@@ -591,6 +588,7 @@
                 <div class="nav-tabs">
                     <button class="nav-tab active" id="tabLiveBtn"><i class="fa-solid fa-desktop"></i> Live Workspace</button>
                     <button class="nav-tab" id="tabHistoryBtn"><i class="fa-solid fa-clock-rotate-left"></i> History</button>
+                    <button class="nav-tab" id="openGlossaryBtn" type="button"><i class="fa-solid fa-book"></i> Glossary</button>
                 </div>
             </div>
             
@@ -847,6 +845,62 @@
         </div>
     </div>
 
+    <!-- Custom Industry Glossary Modal -->
+    <div class="modal-overlay" id="glossaryModal">
+        <div class="modal-card" style="width: 760px; max-height: 90vh; display: flex; flex-direction: column; padding: 24px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px;">
+                <h3 class="modal-title" style="margin: 0;"><i class="fa-solid fa-book"></i> Industry Jargon Glossary</h3>
+                <select id="glossaryIndustrySelect" style="background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 7px 10px; border-radius: 8px; font-size: 13px;">
+                    <option value="manufacturing">Manufacturing</option>
+                    <option value="construction">Construction</option>
+                    <option value="financial_services">Financial Services</option>
+                </select>
+            </div>
+
+            <form id="glossaryForm" style="display: grid; grid-template-columns: 1fr 1.2fr 2fr auto; gap: 8px; align-items: end; margin-bottom: 14px; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 10px; border: 1px solid var(--border);">
+                <input type="hidden" id="glossaryEditId" value="">
+                <div>
+                    <label for="glossaryTermInput" style="display:block;font-size:11px;color:var(--text-muted);margin-bottom:4px;">Term / Acronym</label>
+                    <input type="text" id="glossaryTermInput" required placeholder="e.g. QMS" style="width:100%;box-sizing:border-box;background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:7px 10px;border-radius:7px;font-size:12.5px;">
+                </div>
+                <div>
+                    <label for="glossaryFullFormInput" style="display:block;font-size:11px;color:var(--text-muted);margin-bottom:4px;">Full Form (optional)</label>
+                    <input type="text" id="glossaryFullFormInput" placeholder="Quality Management System" style="width:100%;box-sizing:border-box;background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:7px 10px;border-radius:7px;font-size:12.5px;">
+                </div>
+                <div>
+                    <label for="glossaryDefInput" style="display:block;font-size:11px;color:var(--text-muted);margin-bottom:4px;">Plain English Definition</label>
+                    <input type="text" id="glossaryDefInput" required placeholder="Simple explanation shown in tooltips..." style="width:100%;box-sizing:border-box;background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:7px 10px;border-radius:7px;font-size:12.5px;">
+                </div>
+                <div style="display:flex;gap:6px;">
+                    <button class="btn btn-primary" id="glossarySaveBtn" type="submit" style="padding:7px 12px;font-size:12px;">Add Term</button>
+                    <button class="btn btn-secondary" id="glossaryCancelEditBtn" type="button" style="display:none;padding:7px 10px;font-size:12px;">Cancel</button>
+                </div>
+            </form>
+            <div id="glossaryStatusMsg" style="display:none;font-size:12px;margin-bottom:10px;"></div>
+
+            <div style="flex: 1; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px;">
+                    <thead>
+                        <tr style="background: rgba(255,255,255,0.03); text-align: left; color: var(--text-muted);">
+                            <th style="padding: 9px 10px;">Term</th>
+                            <th style="padding: 9px 10px;">Full Form</th>
+                            <th style="padding: 9px 10px;">Definition</th>
+                            <th style="padding: 9px 10px;">Source</th>
+                            <th style="padding: 9px 10px; text-align: right;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="glossaryTableBody">
+                        <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">Loading glossary...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <button class="btn btn-secondary" id="closeGlossaryModalBtn" type="button" style="margin-top: 14px; align-self: flex-end;">Close</button>
+        </div>
+    </div>
+
+    <div id="floatingJargonTooltip" role="tooltip"></div>
+
     <script>
         // State variables
         let currentSessionId = null;
@@ -927,11 +981,215 @@
                     const escapedRegex = safeTerm.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
                     const regex = new RegExp(`\\b(${escapedRegex})\\b`, 'gi');
                     const safeTooltip = escapeHtml(jt.plain_english || '');
-                    safe = safe.replace(regex, `<span class="jargon-highlight" data-tooltip="${safeTooltip}">$1</span>`);
+                    safe = safe.replace(regex, `<span class="jargon-highlight" tabindex="0" data-tooltip="${safeTooltip}" title="${safeTooltip}">$1</span>`);
                 });
             }
             return safe;
         }
+
+        const floatingJargonTooltip = document.getElementById('floatingJargonTooltip');
+        function showJargonTooltip(target) {
+            if (!target || !floatingJargonTooltip) return;
+            const text = target.getAttribute('data-tooltip');
+            if (!text) return;
+            floatingJargonTooltip.textContent = text;
+            floatingJargonTooltip.style.display = 'block';
+            const rect = target.getBoundingClientRect();
+            const ttRect = floatingJargonTooltip.getBoundingClientRect();
+            let left = rect.left + (rect.width / 2) - (ttRect.width / 2);
+            left = Math.max(8, Math.min(left, window.innerWidth - ttRect.width - 8));
+            let top = rect.top - ttRect.height - 8;
+            if (top < 8) {
+                top = Math.min(window.innerHeight - ttRect.height - 8, rect.bottom + 8);
+            }
+            floatingJargonTooltip.style.left = `${Math.round(left)}px`;
+            floatingJargonTooltip.style.top = `${Math.round(top)}px`;
+        }
+        function hideJargonTooltip() {
+            if (floatingJargonTooltip) {
+                floatingJargonTooltip.style.display = 'none';
+            }
+        }
+        document.addEventListener('mouseover', (e) => {
+            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
+            if (target) showJargonTooltip(target);
+        });
+        document.addEventListener('mouseout', (e) => {
+            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
+            if (target) hideJargonTooltip();
+        });
+        document.addEventListener('focusin', (e) => {
+            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
+            if (target) showJargonTooltip(target);
+        });
+        document.addEventListener('focusout', (e) => {
+            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
+            if (target) hideJargonTooltip();
+        });
+
+        const glossaryModal = document.getElementById('glossaryModal');
+        const openGlossaryBtn = document.getElementById('openGlossaryBtn');
+        const closeGlossaryModalBtn = document.getElementById('closeGlossaryModalBtn');
+        const glossaryIndustrySelect = document.getElementById('glossaryIndustrySelect');
+        const glossaryForm = document.getElementById('glossaryForm');
+        const glossaryEditId = document.getElementById('glossaryEditId');
+        const glossaryTermInput = document.getElementById('glossaryTermInput');
+        const glossaryFullFormInput = document.getElementById('glossaryFullFormInput');
+        const glossaryDefInput = document.getElementById('glossaryDefInput');
+        const glossarySaveBtn = document.getElementById('glossarySaveBtn');
+        const glossaryCancelEditBtn = document.getElementById('glossaryCancelEditBtn');
+        const glossaryStatusMsg = document.getElementById('glossaryStatusMsg');
+        const glossaryTableBody = document.getElementById('glossaryTableBody');
+
+        function resetGlossaryForm() {
+            glossaryEditId.value = '';
+            glossaryTermInput.value = '';
+            glossaryFullFormInput.value = '';
+            glossaryDefInput.value = '';
+            glossarySaveBtn.textContent = 'Add Term';
+            glossaryCancelEditBtn.style.display = 'none';
+        }
+
+        function setGlossaryStatus(msg, isError = false) {
+            if (!msg) {
+                glossaryStatusMsg.style.display = 'none';
+                glossaryStatusMsg.textContent = '';
+                return;
+            }
+            glossaryStatusMsg.textContent = msg;
+            glossaryStatusMsg.style.color = isError ? 'var(--emo-negative)' : 'var(--emo-positive)';
+            glossaryStatusMsg.style.display = 'block';
+        }
+
+        async function loadGlossaryEntries() {
+            const industry = glossaryIndustrySelect.value;
+            glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">Loading glossary...</td></tr>`;
+            try {
+                const res = await fetch(`${API_BASE}/api/glossary?industry=${encodeURIComponent(industry)}`, { credentials: 'include' });
+                if (res.status === 401) {
+                    applyLoggedOutState();
+                    return;
+                }
+                const data = await res.json();
+                if (!res.ok || !Array.isArray(data.terms)) {
+                    glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--emo-negative);">Failed to load glossary terms.</td></tr>`;
+                    return;
+                }
+                if (data.terms.length === 0) {
+                    glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">No terms defined for this vertical.</td></tr>`;
+                    return;
+                }
+                glossaryTableBody.innerHTML = '';
+                data.terms.forEach((entry) => {
+                    const tr = document.createElement('tr');
+                    const badge = entry.is_custom
+                        ? `<span class="emo-badge emo-enthusiastic" style="margin:0;">${entry.overrides_default ? 'Override' : 'Custom'}</span>`
+                        : `<span class="emo-badge emo-neutral" style="margin:0;">Default</span>`;
+                    const actionsHtml = entry.is_custom
+                        ? `<button type="button" class="btn btn-secondary glossary-edit-btn" style="padding:4px 8px;font-size:11px;margin-right:4px;">Edit</button>
+                           <button type="button" class="btn btn-danger glossary-delete-btn" style="padding:4px 8px;font-size:11px;">Delete</button>`
+                        : `<button type="button" class="btn btn-secondary glossary-override-btn" style="padding:4px 8px;font-size:11px;">Customize</button>`;
+                    tr.innerHTML = `
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);font-weight:600;color:var(--secondary);">${escapeHtml(entry.term)}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${escapeHtml(entry.full_form)}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);color:#cbd5e1;">${escapeHtml(entry.plain_english)}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${badge}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;">${actionsHtml}</td>`;
+                    if (entry.is_custom) {
+                        tr.querySelector('.glossary-edit-btn').addEventListener('click', () => {
+                            glossaryEditId.value = String(entry.id);
+                            glossaryTermInput.value = entry.term;
+                            glossaryFullFormInput.value = entry.full_form;
+                            glossaryDefInput.value = entry.plain_english;
+                            glossarySaveBtn.textContent = 'Save Changes';
+                            glossaryCancelEditBtn.style.display = 'inline-flex';
+                            setGlossaryStatus('');
+                        });
+                        tr.querySelector('.glossary-delete-btn').addEventListener('click', async () => {
+                            try {
+                                const delRes = await fetch(`${API_BASE}/api/glossary/${entry.id}`, {
+                                    method: 'DELETE',
+                                    credentials: 'include'
+                                });
+                                if (delRes.ok) {
+                                    if (glossaryEditId.value === String(entry.id)) resetGlossaryForm();
+                                    setGlossaryStatus(`Deleted '${entry.term}'.`);
+                                    await loadGlossaryEntries();
+                                }
+                            } catch (err) {
+                                setGlossaryStatus('Failed to delete term.', true);
+                            }
+                        });
+                    } else {
+                        tr.querySelector('.glossary-override-btn').addEventListener('click', () => {
+                            resetGlossaryForm();
+                            glossaryTermInput.value = entry.term;
+                            glossaryFullFormInput.value = entry.full_form;
+                            glossaryDefInput.value = entry.plain_english;
+                            setGlossaryStatus(`Editing a custom override for '${entry.term}'.`);
+                        });
+                    }
+                    glossaryTableBody.appendChild(tr);
+                });
+            } catch (err) {
+                glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--emo-negative);">Could not reach server.</td></tr>`;
+            }
+        }
+
+        openGlossaryBtn.addEventListener('click', () => {
+            if (!currentUser) {
+                authModal.classList.add('active');
+                return;
+            }
+            const activeInd = (document.getElementById('industrySelect').value || 'manufacturing').replace(' ', '_');
+            glossaryIndustrySelect.value = activeInd;
+            resetGlossaryForm();
+            setGlossaryStatus('');
+            glossaryModal.classList.add('active');
+            loadGlossaryEntries();
+        });
+        closeGlossaryModalBtn.addEventListener('click', () => {
+            glossaryModal.classList.remove('active');
+        });
+        glossaryIndustrySelect.addEventListener('change', () => {
+            resetGlossaryForm();
+            setGlossaryStatus('');
+            loadGlossaryEntries();
+        });
+        glossaryCancelEditBtn.addEventListener('click', () => {
+            resetGlossaryForm();
+            setGlossaryStatus('');
+        });
+        glossaryForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const editId = glossaryEditId.value.trim();
+            const payload = {
+                industry: glossaryIndustrySelect.value,
+                term: glossaryTermInput.value.trim(),
+                full_form: glossaryFullFormInput.value.trim() || glossaryTermInput.value.trim(),
+                plain_english: glossaryDefInput.value.trim()
+            };
+            const url = editId ? `${API_BASE}/api/glossary/${editId}` : `${API_BASE}/api/glossary`;
+            const method = editId ? 'PUT' : 'POST';
+            try {
+                const res = await fetch(url, {
+                    method,
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok || data.status === 'error') {
+                    setGlossaryStatus(data.message || 'Could not save term.', true);
+                    return;
+                }
+                resetGlossaryForm();
+                setGlossaryStatus(editId ? `Updated '${payload.term}'.` : `Added '${payload.term}'.`);
+                await loadGlossaryEntries();
+            } catch (err) {
+                setGlossaryStatus('Could not save term.', true);
+            }
+        });
         const authModal = document.getElementById('authModal');
         const authForm = document.getElementById('authForm');
         const authTabLogin = document.getElementById('authTabLogin');

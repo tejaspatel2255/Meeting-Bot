@@ -124,6 +124,26 @@ def _decode_chunk_to_16k_mono(audio_bytes: bytes) -> np.ndarray:
                 print(f"Error removing temp file {temp_path}: {cleanup_err}", file=sys.stderr, flush=True)
 
 
+def decode_chunk_to_16k_mono(audio_bytes: bytes) -> np.ndarray:
+    """Safely decodes audio bytes to a 16kHz float32 mono numpy array (empty on failure)."""
+    if not audio_bytes:
+        return np.array([], dtype=np.float32)
+    try:
+        return _decode_chunk_to_16k_mono(audio_bytes)
+    except Exception:
+        return np.array([], dtype=np.float32)
+
+
+def decode_file_to_16k_mono(file_path: str) -> np.ndarray:
+    """Safely decodes a local audio file to a 16kHz float32 mono numpy array."""
+    if not file_path or not os.path.exists(file_path):
+        return np.array([], dtype=np.float32)
+    try:
+        return _decode_with_pyav(file_path)
+    except Exception:
+        return np.array([], dtype=np.float32)
+
+
 def transcribe_chunk(audio_bytes: bytes) -> str | None:
     """
     Accepts raw audio bytes (complete WebM/Opus or WAV clip), converts to
