@@ -83,3 +83,9 @@ backend/uploads/*
 *.sqlite
 *.db
 vibenote.db
+
+# Local tools, wheels, and model caches
+tools/
+backend/wheel_check/
+backend/.cache/
+*.whl
