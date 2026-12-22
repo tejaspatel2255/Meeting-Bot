@@ -954,6 +954,27 @@
         // Bot Notification Events
         socket.on('bot_notification', (data) => {
             showToastNotification(data);
+            if (data && data.type === 'blocked') {
+                statusText.textContent = 'Bot Blocked';
+            }
+        });
+
+        socket.on('bot_error', (data) => {
+            showToastNotification({ type: 'error', title: 'Meeting Bot Error', message: data.error || 'Bot failed.' });
+            if (isLiveActive) {
+                statusText.textContent = 'Bot Error';
+            }
+        });
+
+        socket.on('upload_progress', (data) => {
+            if (!data || !data.message) return;
+            if (data.stage === 'diarization_warning') {
+                showToastNotification({ type: 'lobby_timeout', title: 'Speaker Diarization Notice', message: data.message });
+            } else if (data.stage === 'complete') {
+                statusText.textContent = socket.connected ? 'Connected' : 'Disconnected';
+            } else {
+                statusText.textContent = data.message;
+            }
         });
 
         // Queue Backpressure Warning
@@ -1429,10 +1450,13 @@
             const summaryDiv = document.getElementById('reportSummary');
             const decisionsDiv = document.getElementById('reportDecisions');
             const tbody = document.getElementById('actionsTableBody');
+            const warningHtml = data.diarization_warning
+                ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12.5px;"><strong>Speaker Diarization Unavailable:</strong> ${data.diarization_warning}</div>`
+                : '';
 
             if (data.status === 'no_speech' || (!summaryText && (!data.transcript || data.transcript.length === 0))) {
                 const msg = data.message || 'No speech detected.';
-                summaryDiv.innerHTML = `<h3>Executive Summary</h3><p style="color: var(--text-muted);">${msg}</p>`;
+                summaryDiv.innerHTML = `<h3>Executive Summary</h3>${warningHtml}<p style="color: var(--text-muted);">${msg}</p>`;
                 decisionsDiv.innerHTML = `<h3>Decisions Recorded</h3><p style="color: var(--text-muted);">No decisions recorded.</p>`;
                 tbody.innerHTML = `
                     <tr>
@@ -1445,7 +1469,7 @@
 
             // Clean up summary markdown block and inject
             const parsedSummary = parseMarkdown(summaryText);
-            summaryDiv.innerHTML = `<h3>Executive Summary</h3><div style="font-size: 13.5px;">${parsedSummary}</div>`;
+            summaryDiv.innerHTML = `<h3>Executive Summary</h3>${warningHtml}<div style="font-size: 13.5px;">${parsedSummary}</div>`;
 
             // Extract decisions block
             decisionsDiv.innerHTML = `<h3>Decisions Recorded</h3><ul id="decisionsList"></ul>`;

@@ -6,9 +6,9 @@ python-dotenv>=1.0.0
 google-generativeai>=0.3.0
 groq>=0.4.0
 faster-whisper>=1.1.0
-pyannote.audio>=3.1.0
-torch
-torchaudio
+pyannote.audio==4.2.0
+torch==2.16.0
+torchaudio==2.11.1
 numpy>=1.20.0
 scipy>=1.10.0
 soundfile>=0.12.0

@@ -200,17 +200,176 @@ def test_silent_upload_emits_no_speech_report():
 
     emitted = []
     with patch.object(app_module, "transcribe_file", return_value=[]), \
-         patch.object(app_module, "diarize", return_value=[]), \
+         patch.object(app_module, "diarize_with_status") as mock_diar, \
          patch.object(app_module.gemini_client, "generate_summary") as mock_summary, \
          patch.object(app_module.socketio, "emit", side_effect=lambda ev, data, room=None: emitted.append((ev, data, room))):
         app_module.process_uploaded_file(temp_path, "manufacturing", meeting_id)
 
+    assert mock_diar.call_count == 0
     assert mock_summary.call_count == 0
     final_events = [d for ev, d, _r in emitted if ev == "final_report"]
     assert len(final_events) == 1
     assert final_events[0]["status"] == "no_speech"
     assert final_events[0]["message"] == "No speech detected"
     assert final_events[0]["transcript"] == []
+
+
+def test_bot_process_audio_saves_to_history():
+    from unittest.mock import patch
+    import app as app_module
+    from bot.base_bot import BaseBot, AUDIO_CAPTURE_INIT_SCRIPT
+
+    assert "TARGET_SAMPLES = 80000" in AUDIO_CAPTURE_INIT_SCRIPT, "Bot capture script must buffer 5s (80000 samples)"
+
+    client = app_module.app.test_client()
+    with patch.object(app_module.bot_launcher, "launch_bot", return_value="Google Meet"):
+        res = client.post("/api/join", json={"url": "https://meet.google.com/bot-hist", "mode": "bot", "industry": "manufacturing"})
+        assert res.status_code == 200
+        sid = res.get_json()["session_id"]
+
+    class DummyBot(BaseBot):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.leave_thread = None
+
+        def join(self):
+            self.status = "live"
+
+        def capture_audio(self):
+            self._send_audio_chunk(b"fake_wav_bytes")
+            self.stop()
+
+        def leave(self):
+            self.leave_thread = threading.current_thread().name
+
+    import threading
+    bot = DummyBot("https://meet.google.com/bot-hist", sid, "manufacturing", app_module.socketio, audio_processor=app_module.process_audio)
+    with patch.object(app_module, "transcribe_chunk", return_value="Bot captured speech line."), \
+         patch.object(app_module.gemini_client, "analyze_line", return_value={"emotion": "Neutral", "insight": "", "jargon_terms": []}), \
+         patch.object(app_module.gemini_client, "generate_summary", return_value={
+             "summary": "Bot meeting summary.", "key_topics": ["Bot"], "decisions": [], "action_items": [], "emotional_insights": [], "overall_sentiment": "Neutral"
+         }), \
+         patch.object(app_module.gemini_client, "extract_topics", return_value=["Bot"]):
+        t = threading.Thread(target=bot.start, name="bot-test-thread")
+        t.start()
+        t.join(timeout=5)
+        assert bot.leave_thread == "bot-test-thread", f"Expected leave() on bot thread, got {bot.leave_thread}"
+
+        end_res = client.post("/api/end", json={"session_id": sid})
+        assert end_res.status_code == 200
+
+    saved_lines = app_module.db.get_transcript(sid)
+    assert len(saved_lines) == 1
+    assert saved_lines[0]["text"] == "Bot captured speech line."
+    history = app_module.db.get_all_meetings()
+    assert any(m["meeting_id"] == sid for m in history)
+
+
+def test_single_bot_limit_and_disable_gpu():
+    import threading
+    from unittest.mock import patch
+    import app as app_module
+    from bot import bot_launcher
+    import inspect
+    from bot import meet_bot, zoom_bot, teams_bot
+
+    for mod in (meet_bot, zoom_bot, teams_bot):
+        src = inspect.getsource(mod)
+        assert "--disable-gpu" in src, f"{mod.__name__} must pass --disable-gpu"
+        assert "add_init_script(AUDIO_CAPTURE_INIT_SCRIPT)" in src, f"{mod.__name__} must inject capture script before goto"
+
+    client = app_module.app.test_client()
+    blocker_event = threading.Event()
+
+    class BlockingBot:
+        def __init__(self, *args, **kwargs):
+            self.status = "live"
+            self.logs = []
+            self.error_msg = None
+
+        def start(self):
+            blocker_event.wait(timeout=5)
+
+        def stop(self):
+            blocker_event.set()
+
+    with patch.object(bot_launcher, "GoogleMeetBot", BlockingBot):
+        res1 = client.post("/api/join", json={"url": "https://meet.google.com/one", "mode": "bot", "industry": "manufacturing"})
+        assert res1.status_code == 200
+        sid1 = res1.get_json()["session_id"]
+
+        res2 = client.post("/api/join", json={"url": "https://meet.google.com/two", "mode": "bot", "industry": "manufacturing"})
+        assert res2.status_code == 409, f"Expected 409 when second bot launched, got {res2.status_code}"
+
+        client.post("/api/end", json={"session_id": sid1})
+
+
+def test_diarization_pyannote4_and_failure_notice():
+    import tempfile
+    from unittest.mock import patch
+    import speaker as speaker_mod
+    from transcriber import assign_speakers
+    import app as app_module
+
+    class FakeTurn:
+        def __init__(self, start, end):
+            self.start = start
+            self.end = end
+
+    class FakeAnnotation:
+        def itertracks(self, yield_label=False):
+            return [
+                (FakeTurn(0.0, 2.5), None, "SPEAKER_00"),
+                (FakeTurn(2.6, 5.0), None, "SPEAKER_01"),
+            ]
+
+    class FakeDiarizeOutput:
+        speaker_diarization = FakeAnnotation()
+
+    class FakePipeline:
+        def __call__(self, inputs):
+            return FakeDiarizeOutput()
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tf:
+        temp_wav = tf.name
+    sf.write(temp_wav, np.zeros(16000, dtype=np.float32), 16000)
+
+    try:
+        with patch.object(speaker_mod, "get_diarization_pipeline", return_value=FakePipeline()):
+            intervals, err = speaker_mod.diarize_with_status(temp_wav)
+            assert err is None
+            assert len(intervals) == 2
+            assert {i["speaker"] for i in intervals} == {"SPEAKER_00", "SPEAKER_01"}
+
+        aligned = assign_speakers(
+            [
+                {"start": 0.1, "end": 2.0, "text": "Hello from person one.", "speaker": "Unknown"},
+                {"start": 2.7, "end": 4.8, "text": "Hello from person two.", "speaker": "Unknown"},
+            ],
+            intervals,
+            diarization_error=None,
+        )
+        assert [s["speaker"] for s in aligned] == ["SPEAKER_00", "SPEAKER_01"]
+
+        # When diarization fails, speaker is Unknown (not silently Speaker 1) and final_report includes diarization_warning
+        meeting_id = "sess_diar_fail_test"
+        app_module.state_manager.create(meeting_id, "manufacturing", mode="upload")
+        emitted = []
+        with patch.object(app_module, "transcribe_file", return_value=[{"start": 0.0, "end": 2.0, "text": "Test speech.", "speaker": "Unknown"}]), \
+             patch.object(app_module, "diarize_with_status", return_value=([], "Speaker diarization unavailable: HF_TOKEN is not configured.")), \
+             patch.object(app_module.gemini_client, "analyze_line", return_value={"emotion": "Neutral", "insight": "", "jargon_terms": []}), \
+             patch.object(app_module.gemini_client, "extract_topics", return_value=[]), \
+             patch.object(app_module.gemini_client, "generate_summary", return_value={"summary": "Ok.", "key_topics": [], "decisions": [], "action_items": [], "emotional_insights": [], "overall_sentiment": "Neutral"}), \
+             patch.object(app_module.socketio, "emit", side_effect=lambda ev, data, room=None: emitted.append((ev, data, room))):
+            app_module.process_uploaded_file(temp_wav, "manufacturing", meeting_id)
+
+        final_reports = [d for ev, d, _ in emitted if ev == "final_report"]
+        assert len(final_reports) == 1
+        assert final_reports[0]["transcript"][0]["speaker"] == "Unknown"
+        assert "HF_TOKEN" in final_reports[0].get("diarization_warning", "")
+    finally:
+        if os.path.exists(temp_wav):
+            os.remove(temp_wav)
 
 
 def test_api_upload_endpoint_returns_processing():
@@ -222,7 +381,7 @@ def test_api_upload_endpoint_returns_processing():
     wav_buffer.seek(0)
 
     client = app_module.app.test_client()
-    with patch.object(app_module, "process_uploaded_file") as mock_proc:
+    with patch.object(app_module, "enqueue_uploaded_file", return_value=1) as mock_enq:
         res = client.post(
             "/api/upload",
             data={"file": (wav_buffer, "test.wav"), "industry": "manufacturing"},
@@ -232,7 +391,8 @@ def test_api_upload_endpoint_returns_processing():
         body = res.get_json()
         assert body["status"] == "processing"
         assert body["session_id"].startswith("sess_")
-        assert mock_proc.call_count == 1
+        assert body["queue_position"] == 1
+        assert mock_enq.call_count == 1
 
 
 def test_queue_worker_order_and_behind_warning():
@@ -325,6 +485,9 @@ if __name__ == "__main__":
         ("Join mode validation & bot guard test", test_join_mode_validation_and_bot_guard),
         ("Silent session no-fake-data test", test_silent_session_no_fake_data),
         ("Silent upload no-speech report test", test_silent_upload_emits_no_speech_report),
+        ("Bot process_audio & history persistence test", test_bot_process_audio_saves_to_history),
+        ("Single-bot limit & --disable-gpu test", test_single_bot_limit_and_disable_gpu),
+        ("Pyannote 4.x diarization & failure notice test", test_diarization_pyannote4_and_failure_notice),
         ("API upload endpoint test", test_api_upload_endpoint_returns_processing),
         ("Per-session queue order & behind warning test", test_queue_worker_order_and_behind_warning),
         ("Whisper transcribe_chunk test", test_transcribe_chunk),

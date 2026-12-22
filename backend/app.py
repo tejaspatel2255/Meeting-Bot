@@ -19,7 +19,7 @@ from transcriber import (
     assign_speakers,
     load_models_at_startup,
 )
-from speaker import diarize
+from speaker import diarize, diarize_with_status
 import gemini_client
 import knowledge_base
 from bot import bot_launcher
@@ -131,12 +131,24 @@ _session_queues: dict[str, queue.Queue] = {}
 _session_workers: dict[str, threading.Thread] = {}
 _queue_lock = threading.Lock()
 
+# Single-file upload queue so heavy transcription + diarization runs one file at a time on CPU
+_upload_queue: queue.Queue = queue.Queue()
+_upload_worker_started = False
+_upload_lock = threading.Lock()
 
-def _process_transcribed_line(session_id: str, real_text: str, speaker: str):
-    """Enriches a transcribed line with emotion/jargon/topics, persists it, and emits SocketIO events."""
+
+def process_audio(session_id: str, audio_bytes: bytes, speaker: str = "Speaker") -> dict | None:
+    """
+    Shared audio processing pipeline for mic, extension, and meeting bot audio:
+    transcribes, runs emotion/jargon analysis, updates state, saves to DB, and emits SocketIO events.
+    """
     state = state_manager.get(session_id)
-    if not state:
-        return
+    if not state or not audio_bytes:
+        return None
+
+    real_text = transcribe_chunk(audio_bytes)
+    if not real_text:
+        return None
 
     state_manager.update(session_id, "has_real_speech", True)
     elapsed_sec = int(time.time() - state.get("start_time", time.time()))
@@ -167,7 +179,7 @@ def _process_transcribed_line(session_id: str, real_text: str, speaker: str):
 
     updated_state = state_manager.get(session_id)
     if not updated_state:
-        return
+        return line_data
 
     chart_emotions = get_emotions_chart_data(updated_state["emotions"])
     socketio.emit("live_emotions", chart_emotions, room=session_id)
@@ -181,6 +193,8 @@ def _process_transcribed_line(session_id: str, real_text: str, speaker: str):
         formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)]
         socketio.emit("live_topics", formatted_topics, room=session_id)
 
+    return line_data
+
 
 def _session_audio_worker(session_id: str, audio_queue: queue.Queue):
     """Worker thread that processes complete audio blobs sequentially for a single session."""
@@ -190,17 +204,35 @@ def _session_audio_worker(session_id: str, audio_queue: queue.Queue):
             if item is None:
                 break
             audio_bytes, speaker = item
-            state = state_manager.get(session_id)
-            if not state:
-                continue
-            real_text = transcribe_chunk(audio_bytes)
-            if not real_text:
-                continue
-            _process_transcribed_line(session_id, real_text, speaker)
+            process_audio(session_id, audio_bytes, speaker)
         except Exception as e:
             print(f"[Worker][{session_id}] Error processing audio chunk: {e}", file=sys.stderr, flush=True)
         finally:
             audio_queue.task_done()
+
+
+def _upload_worker_loop():
+    """Single-worker loop so uploaded files (Whisper + pyannote diarization) run one at a time on CPU."""
+    while True:
+        file_path, industry, meeting_id = _upload_queue.get()
+        try:
+            process_uploaded_file(file_path, industry, meeting_id)
+        except Exception as e:
+            print(f"[Upload Worker][{meeting_id}] Unhandled error: {e}", file=sys.stderr, flush=True)
+        finally:
+            _upload_queue.task_done()
+
+
+def enqueue_uploaded_file(file_path: str, industry: str, meeting_id: str) -> int:
+    """Queues an uploaded file for sequential CPU processing and returns the queue position."""
+    global _upload_worker_started
+    with _upload_lock:
+        if not _upload_worker_started:
+            t = threading.Thread(target=_upload_worker_loop, daemon=True, name="upload-worker")
+            t.start()
+            _upload_worker_started = True
+    _upload_queue.put((file_path, industry, meeting_id))
+    return _upload_queue.qsize()
 
 
 def enqueue_audio_chunk(session_id: str, audio_bytes: bytes, speaker: str) -> int:
@@ -273,10 +305,18 @@ def format_summary_markdown(summary_data):
 def process_uploaded_file(file_path, industry, meeting_id):
     try:
         print(f"[Thread] Starting batch audio processing on {file_path}...", flush=True)
-        # 1. Runs transcribe_file -> diarize -> assign_speakers in sequence
+        socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "transcribing", "message": "Transcribing audio on CPU..."}, room=meeting_id)
         whisper_segments = transcribe_file(file_path)
-        diarization_intervals = diarize(file_path)
-        aligned_segments = assign_speakers(whisper_segments, diarization_intervals)
+
+        diarization_intervals = []
+        diarization_error = None
+        if whisper_segments:
+            socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "diarizing", "message": "Running speaker diarization on CPU..."}, room=meeting_id)
+            diarization_intervals, diarization_error = diarize_with_status(file_path)
+            if diarization_error:
+                socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "diarization_warning", "message": diarization_error}, room=meeting_id)
+
+        aligned_segments = assign_speakers(whisper_segments, diarization_intervals, diarization_error=diarization_error)
         
         segments = []
         for seg in aligned_segments:
@@ -308,6 +348,9 @@ def process_uploaded_file(file_path, industry, meeting_id):
                 "summary": ""
             }, room=meeting_id)
             return
+
+        if whisper_segments:
+            socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "analyzing", "message": "Analyzing transcript and generating summary..."}, room=meeting_id)
 
         # 2. For each segment: runs analyze_line + scan_for_jargon
         for idx, seg in enumerate(segments):
@@ -391,14 +434,19 @@ def process_uploaded_file(file_path, industry, meeting_id):
             formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(updated_state["topics"])]
             
             # Emit final report completed event to room
-            socketio.emit("final_report", {
+            report_payload = {
                 "status": "success",
                 "industry": industry,
                 "transcript": updated_state["transcript"],
                 "topics": formatted_topics,
                 "emotions": chart_emotions,
                 "summary": summary_md
-            }, room=meeting_id)
+            }
+            if diarization_error:
+                report_payload["diarization_warning"] = diarization_error
+
+            socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "complete", "message": "Processing complete."}, room=meeting_id)
+            socketio.emit("final_report", report_payload, room=meeting_id)
             
             print(f"[Thread] Finished processing. Emitted final compiled report for room {meeting_id}.", flush=True)
 
@@ -502,7 +550,18 @@ def api_join():
 
     # Launch the headless meeting bot ONLY when mode == "bot"
     if mode == "bot":
-        bot_platform = bot_launcher.launch_bot(url, meeting_id, industry, socketio)
+        try:
+            bot_platform = bot_launcher.launch_bot(
+                url,
+                meeting_id,
+                industry,
+                socketio,
+                audio_processor=process_audio,
+            )
+        except RuntimeError as bot_err:
+            state_manager.delete(meeting_id)
+            return jsonify({"status": "error", "message": str(bot_err)}), 409
+
         if bot_platform:
             platform = bot_platform
             state_manager.update(meeting_id, "platform", platform)
@@ -558,20 +617,23 @@ def api_upload():
     print(f"File uploaded to {file_path}. Resetting meeting state to background processing...", flush=True)
     
     meeting_id = f"sess_{uuid.uuid4().hex[:8]}"
-    state = state_manager.create(meeting_id, industry, email)
+    state_manager.create(meeting_id, industry, email, mode="upload")
     state_manager.update(meeting_id, "platform", "Uploaded Audio")
     db.save_meeting(meeting_id, "Uploaded Audio", industry, email)
-    
-    # Threading for upload processing
-    thread = threading.Thread(target=process_uploaded_file, args=(file_path, industry, meeting_id))
-    thread.daemon = True
-    thread.start()
-    
-    # Returns {status: "processing"} immediately (with helpers for frontend room routing)
+
+    queue_pos = enqueue_uploaded_file(file_path, industry, meeting_id)
+    socketio.emit("upload_progress", {
+        "meeting_id": meeting_id,
+        "stage": "queued",
+        "queue_position": queue_pos,
+        "message": f"Queued for transcription and diarization (position {queue_pos})...",
+    }, room=meeting_id)
+
     return jsonify({
         "status": "processing",
         "meeting_id": meeting_id,
-        "session_id": meeting_id  # for frontend room mapping
+        "session_id": meeting_id,
+        "queue_position": queue_pos
     })
 
 

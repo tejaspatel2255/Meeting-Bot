@@ -194,18 +194,23 @@ def transcribe_file(file_path: str) -> list[dict]:
         return []
 
 
-def assign_speakers(segments: list[dict], diarization: list[dict]) -> list[dict]:
+def assign_speakers(
+    segments: list[dict],
+    diarization: list[dict],
+    diarization_error: str | None = None,
+) -> list[dict]:
     """
     Maps Whisper transcribed segments to pyannote diarized speakers based on timestamp overlap.
-    For each text segment, we assign the speaker who speaks the most during that time interval.
+    When diarization failed (diarization_error is set), keeps speaker as 'Unknown' instead of
+    silently labelling everyone 'Speaker 1'.
     """
     if not segments:
         return []
-        
+
     if not diarization:
-        # Default all segments to "Speaker 1" if no speaker intervals were found
+        fallback_label = "Unknown" if diarization_error else "Speaker 1"
         for seg in segments:
-            seg["speaker"] = "Speaker 1"
+            seg["speaker"] = fallback_label
         return segments
 
     for seg in segments:
