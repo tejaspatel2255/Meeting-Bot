@@ -9,8 +9,17 @@ import tempfile
 import threading
 from datetime import datetime
 from flask import Flask, request, jsonify, send_from_directory
+from flask_login import (
+    LoginManager,
+    UserMixin,
+    current_user,
+    login_required,
+    login_user,
+    logout_user,
+)
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from flask_cors import CORS
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
 from transcriber import (
@@ -31,8 +40,51 @@ FRONTEND_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__fi
 # Create Flask app and configure SocketIO (threading mode so background threads can emit cleanly)
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
 app.config.from_object(Config)
-CORS(app, resources={r"/*": {"origins": "*"}})
+CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+
+login_manager = LoginManager()
+login_manager.init_app(app)
+
+
+class User(UserMixin):
+    def __init__(self, user_row: dict):
+        self.id = int(user_row["id"])
+        self.email = user_row["email"]
+        self.name = user_row.get("name")
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "email": self.email, "name": self.name}
+
+
+def _extract_bearer_token(req) -> str | None:
+    auth_header = req.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return req.headers.get("X-Auth-Token") or req.args.get("token")
+
+
+@login_manager.user_loader
+def load_user(user_id: str):
+    try:
+        row = db.get_user_by_id(int(user_id))
+        return User(row) if row else None
+    except Exception:
+        return None
+
+
+@login_manager.request_loader
+def load_user_from_request(req):
+    token = _extract_bearer_token(req)
+    if not token:
+        return None
+    row = db.get_user_by_token(token)
+    return User(row) if row else None
+
+
+@login_manager.unauthorized_handler
+def unauthorized_api():
+    return jsonify({"status": "error", "message": "Authentication required."}), 401
 
 VALID_JOIN_MODES = ("extension", "mic", "bot")
 
@@ -45,10 +97,11 @@ class MeetingStateManager:
         self._meetings = {}          # meeting_id → state dict
         self._lock = threading.Lock()
 
-    def create(self, meeting_id: str, industry: str, email: str = None, mode: str = "extension") -> dict:
+    def create(self, meeting_id: str, industry: str, email: str = None, mode: str = "extension", user_id: int | None = None) -> dict:
         """Create new isolated state for a meeting"""
         state = {
             "meeting_id": meeting_id,
+            "user_id": user_id,
             "industry": industry,
             "email": email,
             "mode": mode,
@@ -94,20 +147,24 @@ class MeetingStateManager:
         with self._lock:
             return [mid for mid, s in self._meetings.items() if s["active"]]
 
-    def get_all_active_details(self) -> list[dict]:
+    def get_all_active_details(self, user_id: int | None = None) -> list[dict]:
         with self._lock:
             active_meetings = []
             for mid, s in self._meetings.items():
-                if s.get("active"):
-                    active_meetings.append({
-                        "meeting_id": mid,
-                        "session_id": mid,
-                        "mode": s.get("mode", "extension"),
-                        "platform": s.get("platform", "Unknown"),
-                        "industry": s.get("industry", "Manufacturing"),
-                        "transcript_count": len(s.get("transcript", [])),
-                        "created_at": s.get("created_at")
-                    })
+                if not s.get("active"):
+                    continue
+                if user_id is not None and s.get("user_id") != user_id:
+                    continue
+                active_meetings.append({
+                    "meeting_id": mid,
+                    "session_id": mid,
+                    "user_id": s.get("user_id"),
+                    "mode": s.get("mode", "extension"),
+                    "platform": s.get("platform", "Unknown"),
+                    "industry": s.get("industry", "Manufacturing"),
+                    "transcript_count": len(s.get("transcript", [])),
+                    "created_at": s.get("created_at")
+                })
             return active_meetings
 
     def claim_end(self, meeting_id: str) -> tuple[bool, dict | None]:
@@ -484,10 +541,114 @@ def health_status():
     })
 
 
+def _user_owns_meeting(meeting_id: str, user_id: int) -> tuple[bool, bool]:
+    """Returns (exists, owned_by_user)."""
+    state = state_manager.get(meeting_id)
+    if state is not None:
+        return True, state.get("user_id") == user_id
+    db_meeting = db.get_meeting(meeting_id)
+    if db_meeting is not None:
+        return True, db_meeting.get("user_id") == user_id
+    return False, False
+
+
+# Auth Endpoints
+
+@app.route('/api/auth/register', methods=['POST'])
+def api_auth_register():
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip().lower()
+    password = data.get('password') or ''
+    name = (data.get('name') or '').strip()
+
+    if not email or '@' not in email or '.' not in email.split('@')[-1]:
+        return jsonify({"status": "error", "message": "Please enter a valid email address."}), 400
+    if len(password) < 6:
+        return jsonify({"status": "error", "message": "Password must be at least 6 characters."}), 400
+    if db.get_user_by_email(email):
+        return jsonify({"status": "error", "message": "An account with this email already exists."}), 409
+
+    pw_hash = generate_password_hash(password)
+    user_row = db.create_user(email, pw_hash, name=name)
+    user = User(user_row)
+    login_user(user)
+    return jsonify({"status": "success", "user": user.to_dict()}), 201
+
+
+@app.route('/api/auth/login', methods=['POST'])
+def api_auth_login():
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip().lower()
+    password = data.get('password') or ''
+
+    user_row = db.get_user_by_email(email) if email else None
+    if not user_row or not check_password_hash(user_row["password_hash"], password):
+        return jsonify({"status": "error", "message": "Invalid email or password."}), 401
+
+    user = User(user_row)
+    login_user(user)
+    return jsonify({"status": "success", "user": user.to_dict()})
+
+
+@app.route('/api/auth/logout', methods=['POST'])
+def api_auth_logout():
+    token = _extract_bearer_token(request)
+    if token and current_user.is_authenticated:
+        db.revoke_api_token(token, user_id=current_user.id)
+    logout_user()
+    return jsonify({"status": "success"})
+
+
+@app.route('/api/auth/me', methods=['GET'])
+def api_auth_me():
+    if not current_user.is_authenticated:
+        return jsonify({"authenticated": False, "message": "Not authenticated"}), 401
+    return jsonify({"authenticated": True, "user": current_user.to_dict()})
+
+
+@app.route('/api/auth/extension-token', methods=['POST'])
+def api_auth_extension_token():
+    """Issues a revocable Bearer token for the Chrome extension without storing the password."""
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip().lower()
+    password = data.get('password') or ''
+    label = (data.get('label') or 'chrome-extension').strip()
+
+    user_row = db.get_user_by_email(email) if email else None
+    if not user_row or not check_password_hash(user_row["password_hash"], password):
+        return jsonify({"status": "error", "message": "Invalid email or password."}), 401
+
+    raw_token = db.create_api_token(user_row["id"], label=label)
+    user = User(user_row)
+    return jsonify({
+        "status": "success",
+        "token": raw_token,
+        "user": user.to_dict(),
+    })
+
+
+@app.route('/api/auth/revoke-token', methods=['POST'])
+@login_required
+def api_auth_revoke_token():
+    data = request.get_json() or {}
+    if data.get("all"):
+        db.revoke_all_user_tokens(current_user.id)
+        return jsonify({"status": "success", "message": "All extension tokens revoked."})
+
+    token = data.get("token") or _extract_bearer_token(request)
+    if not token:
+        return jsonify({"status": "error", "message": "Token required."}), 400
+    revoked = db.revoke_api_token(token, user_id=current_user.id)
+    if not revoked:
+        return jsonify({"status": "error", "message": "Token not found."}), 404
+    return jsonify({"status": "success"})
+
+
 @app.route('/api/sessions/active', methods=['GET'])
+@login_required
 def api_active_sessions():
-    """Returns currently active sessions and the latest active extension-mode session."""
-    sessions = state_manager.get_all_active_details()
+    """Returns currently active sessions belonging to the authenticated user."""
+    sessions = state_manager.get_all_active_details(user_id=current_user.id)
     extension_session = next((s for s in reversed(sessions) if s.get("mode") == "extension"), None)
     return jsonify({
         "sessions": sessions,
@@ -508,6 +669,7 @@ def monitor_and_send_joined_notification(to_email, platform, meeting_id):
 
 
 @app.route('/api/join', methods=['POST'])
+@login_required
 def api_join():
     """
     POST /api/join
@@ -526,7 +688,7 @@ def api_join():
 
     url = data.get('url', 'http://localhost')
     industry = data.get('industry', 'Manufacturing').lower()
-    email = data.get('email')
+    email = (data.get('email') or '').strip() or current_user.email
 
     # 1. Determine platform based on mode/URL
     if mode == "mic":
@@ -543,10 +705,10 @@ def api_join():
             platform = "Chrome Extension" if mode == "extension" else "Web Browser"
 
     meeting_id = f"sess_{uuid.uuid4().hex[:8]}"
-    state_manager.create(meeting_id, industry, email, mode=mode)
+    state_manager.create(meeting_id, industry, email, mode=mode, user_id=current_user.id)
     state_manager.update(meeting_id, "platform", platform)
 
-    print(f"Session Joined: {meeting_id} | Mode: {mode} | Platform: {platform} | Industry: {industry}", flush=True)
+    print(f"Session Joined: {meeting_id} | User: {current_user.id} | Mode: {mode} | Platform: {platform} | Industry: {industry}", flush=True)
 
     # Launch the headless meeting bot ONLY when mode == "bot"
     if mode == "bot":
@@ -571,14 +733,14 @@ def api_join():
             t.daemon = True
             t.start()
 
-    db.save_meeting(meeting_id, platform, industry, email)
+    db.save_meeting(meeting_id, platform, industry, email, user_id=current_user.id)
     socketio.emit("session_started", {
         "session_id": meeting_id,
         "meeting_id": meeting_id,
         "mode": mode,
         "platform": platform,
         "industry": industry,
-    })
+    }, room=f"user_{current_user.id}")
     return jsonify({
         "status": "ready",
         "meeting_id": meeting_id,
@@ -589,11 +751,12 @@ def api_join():
 
 
 @app.route('/api/upload', methods=['POST'])
+@login_required
 def api_upload():
     """
     POST /api/upload
     Receives multipart audio file
-    Saves to /tmp/, runs pipeline in background thread, returns processing status.
+    Saves to /tmp/, runs pipeline in single-worker background queue, returns processing status.
     """
     if 'file' not in request.files:
         return jsonify({"status": "error", "message": "No file part in the request"}), 400
@@ -605,7 +768,7 @@ def api_upload():
     industry = request.form.get('industry', 'Manufacturing').lower()
     if industry not in ["manufacturing", "construction", "financial services"]:
         industry = "manufacturing"
-    email = request.form.get('email')
+    email = (request.form.get('email') or '').strip() or current_user.email
 
     # Save to temp directory
     temp_dir = tempfile.gettempdir()
@@ -617,9 +780,9 @@ def api_upload():
     print(f"File uploaded to {file_path}. Resetting meeting state to background processing...", flush=True)
     
     meeting_id = f"sess_{uuid.uuid4().hex[:8]}"
-    state_manager.create(meeting_id, industry, email, mode="upload")
+    state_manager.create(meeting_id, industry, email, mode="upload", user_id=current_user.id)
     state_manager.update(meeting_id, "platform", "Uploaded Audio")
-    db.save_meeting(meeting_id, "Uploaded Audio", industry, email)
+    db.save_meeting(meeting_id, "Uploaded Audio", industry, email, user_id=current_user.id)
 
     queue_pos = enqueue_uploaded_file(file_path, industry, meeting_id)
     socketio.emit("upload_progress", {
@@ -638,6 +801,7 @@ def api_upload():
 
 
 @app.route('/api/end', methods=['POST'])
+@login_required
 def api_end():
     """
     POST /api/end
@@ -653,6 +817,8 @@ def api_end():
     state = state_manager.get(session_id)
     if not state:
         return jsonify({"status": "error", "message": "Session not found"}), 404
+    if state.get("user_id") != current_user.id:
+        return jsonify({"status": "error", "message": "Forbidden: you do not own this session."}), 403
 
     should_finalize, cached_report = state_manager.claim_end(session_id)
     if not should_finalize:
@@ -753,6 +919,7 @@ def api_end():
 
 
 @app.route('/api/state/<meeting_id>', methods=['GET'])
+@login_required
 def api_state(meeting_id):
     """
     GET /api/state/<meeting_id>
@@ -761,69 +928,144 @@ def api_state(meeting_id):
     state = state_manager.get(meeting_id)
     if not state:
         return jsonify({"status": "error", "message": "Meeting not found"}), 404
+    if state.get("user_id") != current_user.id:
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
     return jsonify(state)
 
 
 @app.route('/api/meetings', methods=['GET'])
+@login_required
 def api_meetings():
     """
     GET /api/meetings
-    Returns list of all active meetings.
+    Returns list of all active meetings for the current user.
     """
-    return jsonify(state_manager.get_all_active_details())
+    return jsonify(state_manager.get_all_active_details(user_id=current_user.id))
 
 
 @app.route('/api/history', methods=['GET'])
+@login_required
 def api_history():
-    return jsonify(db.get_all_meetings())
+    return jsonify(db.get_all_meetings(user_id=current_user.id))
 
 
 @app.route('/api/meeting/<meeting_id>/transcript', methods=['GET'])
+@login_required
 def api_meeting_transcript(meeting_id):
+    exists, owned = _user_owns_meeting(meeting_id, current_user.id)
+    if not exists:
+        return jsonify({"status": "error", "message": "Meeting not found"}), 404
+    if not owned:
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
     return jsonify(db.get_transcript(meeting_id))
 
 
 @app.route('/api/meeting/<meeting_id>/summary', methods=['GET'])
+@login_required
 def api_meeting_summary(meeting_id):
+    exists, owned = _user_owns_meeting(meeting_id, current_user.id)
+    if not exists:
+        return jsonify({"status": "error", "message": "Meeting not found"}), 404
+    if not owned:
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
     return jsonify(db.get_summary(meeting_id))
 
 
 @app.route('/api/bot/status/<meeting_id>', methods=['GET'])
+@login_required
 def api_bot_status(meeting_id):
     """
     GET /api/bot/status/<meeting_id>
     Returns the current state and status logs of the headless meeting bot.
     """
+    exists, owned = _user_owns_meeting(meeting_id, current_user.id)
+    if not exists:
+        return jsonify({"status": "error", "message": "Meeting not found"}), 404
+    if not owned:
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
     status_info = bot_launcher.get_bot_status_info(meeting_id)
     return jsonify(status_info)
 
 
-# WebSockets Handlers
+# WebSockets Handlers (Authenticated & User-Isolated)
+
+_socket_users: dict[str, int] = {}
+_socket_lock = threading.Lock()
+
+
+def _resolve_socket_user_id(auth=None) -> int | None:
+    if current_user.is_authenticated:
+        return int(current_user.id)
+    token = None
+    if isinstance(auth, dict):
+        token = auth.get("token")
+    if not token:
+        token = _extract_bearer_token(request)
+    if token:
+        user_row = db.get_user_by_token(token)
+        if user_row:
+            return int(user_row["id"])
+    return None
+
+
+def _get_socket_user_id() -> int | None:
+    with _socket_lock:
+        return _socket_users.get(request.sid)
+
 
 @socketio.on('connect')
-def handle_connect():
-    print("WebSocket client connected.", flush=True)
+def handle_connect(auth=None):
+    user_id = _resolve_socket_user_id(auth)
+    if user_id is None:
+        print("Rejected unauthenticated WebSocket connection.", flush=True)
+        return False
+    with _socket_lock:
+        _socket_users[request.sid] = user_id
+    join_room(f"user_{user_id}")
+    print(f"WebSocket client connected (user_id={user_id}).", flush=True)
 
 
 @socketio.on('disconnect')
 def handle_disconnect():
+    with _socket_lock:
+        _socket_users.pop(request.sid, None)
     print("WebSocket client disconnected.", flush=True)
+
+
 @socketio.on('join_room')
 def handle_join_room(data):
+    user_id = _get_socket_user_id()
+    if user_id is None or not isinstance(data, dict):
+        emit('auth_error', {"message": "Authentication required."})
+        return
     meeting_id = data.get('meeting_id') or data.get('session_id')
-    if meeting_id:
-        join_room(meeting_id)
-        print(f"Client joined Socket room: {meeting_id}", flush=True)
-        emit('session_joined', {"status": "success", "meeting_id": meeting_id}, room=meeting_id)
+    if not meeting_id:
+        return
+    exists, owned = _user_owns_meeting(meeting_id, user_id)
+    if not exists or not owned:
+        emit('auth_error', {"message": "Forbidden: cannot join this meeting room."})
+        return
+    join_room(meeting_id)
+    print(f"Client (user_id={user_id}) joined Socket room: {meeting_id}", flush=True)
+    emit('session_joined', {"status": "success", "meeting_id": meeting_id}, room=meeting_id)
 
 
 @socketio.on('join_session')
 def handle_join_session(data):
+    user_id = _get_socket_user_id()
+    if user_id is None or not isinstance(data, dict):
+        emit('auth_error', {"message": "Authentication required."})
+        return
     session_id = data.get('session_id') or data.get('meeting_id')
-    if session_id:
-        join_room(session_id)
-        print(f"Client joined Socket room: {session_id}", flush=True)
-        emit('session_joined', {"status": "success", "session_id": session_id}, room=session_id)
+    if not session_id:
+        return
+    exists, owned = _user_owns_meeting(session_id, user_id)
+    if not exists or not owned:
+        emit('auth_error', {"message": "Forbidden: cannot join this session room."})
+        return
+    join_room(session_id)
+    print(f"Client (user_id={user_id}) joined Socket room: {session_id}", flush=True)
+    emit('session_joined', {"status": "success", "session_id": session_id}, room=session_id)
 
 
 @socketio.on('audio_chunk')
@@ -831,8 +1073,12 @@ def handle_audio_chunk(data):
     """
     WebSocket event "audio_chunk"
     Receives {audio/chunk: base64 complete WebM/WAV clip, speaker: str, session_id/meeting_id: str}.
-    Enqueues the clip for per-session sequential transcription so the socket handler never blocks.
+    Requires authenticated socket owning the session.
     """
+    user_id = _get_socket_user_id()
+    if user_id is None:
+        emit('auth_error', {"message": "Authentication required."})
+        return
     if not isinstance(data, dict):
         return
 
@@ -845,6 +1091,9 @@ def handle_audio_chunk(data):
 
     state = state_manager.get(session_id)
     if not state or not state["active"]:
+        return
+    if state.get("user_id") != user_id:
+        emit('auth_error', {"message": "Forbidden: cannot stream audio to another user's session."})
         return
 
     try:

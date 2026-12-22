@@ -104,6 +104,9 @@ SMTP_PORT=587
 SMTP_USERNAME=your_email@gmail.com
 SMTP_PASSWORD=your_app_password_here
 
+# Flask session signing key (set to a persistent random secret so logins survive restarts)
+SECRET_KEY=replace_with_a_secure_random_string
+
 # Bot configuration
 DISPLAY=:99
 BOT_NAME=VibeNote Bot

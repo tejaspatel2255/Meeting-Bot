@@ -7,6 +7,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     const industrySelect = document.getElementById('industry');
     const tabUrlEl = document.getElementById('tabUrl');
     const dashboardLink = document.getElementById('dashboardLink');
+    const authLoggedOutBox = document.getElementById('authLoggedOutBox');
+    const authLoggedInBox = document.getElementById('authLoggedInBox');
+    const extEmailInput = document.getElementById('extEmail');
+    const extPasswordInput = document.getElementById('extPassword');
+    const extAuthError = document.getElementById('extAuthError');
+    const extLoginBtn = document.getElementById('extLoginBtn');
+    const extLogoutBtn = document.getElementById('extLogoutBtn');
+    const extUserEmailEl = document.getElementById('extUserEmail');
+
+    function renderAuthState(authToken, authEmail) {
+        if (authToken && authEmail) {
+            authLoggedOutBox.style.display = 'none';
+            authLoggedInBox.style.display = 'flex';
+            extUserEmailEl.textContent = authEmail;
+            startBtn.disabled = false;
+        } else {
+            authLoggedOutBox.style.display = 'block';
+            authLoggedInBox.style.display = 'none';
+            extUserEmailEl.textContent = '';
+            startBtn.disabled = true;
+        }
+    }
 
     // 1. Query active tab to show URL
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -19,12 +41,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     // 2. Restore previous settings and state
-    chrome.storage.local.get(['isCapturing', 'serverUrl', 'industry', 'statusText'], (res) => {
+    chrome.storage.local.get(['isCapturing', 'serverUrl', 'industry', 'statusText', 'authToken', 'authEmail'], (res) => {
         if (res.serverUrl) {
             serverUrlInput.value = res.serverUrl;
             if (dashboardLink) dashboardLink.href = res.serverUrl;
         }
         if (res.industry) industrySelect.value = res.industry;
+        renderAuthState(res.authToken, res.authEmail);
 
         if (res.isCapturing) {
             setUIState('Live');
@@ -33,12 +56,73 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
-    // Keep popup UI synced when capture is stopped from the dashboard
+    // Keep popup UI synced when capture or auth changes
     chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== 'local') return;
         if (changes.isCapturing) {
             setUIState(changes.isCapturing.newValue ? 'Live' : 'Stopped');
         }
+        if (changes.authToken || changes.authEmail) {
+            chrome.storage.local.get(['authToken', 'authEmail'], (res) => {
+                renderAuthState(res.authToken, res.authEmail);
+            });
+        }
+    });
+
+    extLoginBtn.addEventListener('click', async () => {
+        extAuthError.style.display = 'none';
+        const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, '');
+        const email = extEmailInput.value.trim();
+        const password = extPasswordInput.value;
+        if (!email || !password) {
+            extAuthError.textContent = 'Email and password are required.';
+            extAuthError.style.display = 'block';
+            return;
+        }
+
+        try {
+            const res = await fetch(`${serverUrl}/api/auth/extension-token`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password, label: 'chrome-extension' })
+            });
+            const data = await res.json();
+            // Never persist password in storage
+            extPasswordInput.value = '';
+            if (!res.ok || data.status === 'error' || !data.token) {
+                extAuthError.textContent = data.message || 'Sign in failed.';
+                extAuthError.style.display = 'block';
+                return;
+            }
+            await chrome.storage.local.set({ serverUrl, authToken: data.token, authEmail: data.user.email });
+            renderAuthState(data.token, data.user.email);
+        } catch (err) {
+            extPasswordInput.value = '';
+            extAuthError.textContent = `Connection failed: ${err.message}`;
+            extAuthError.style.display = 'block';
+        }
+    });
+
+    extLogoutBtn.addEventListener('click', async () => {
+        const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, '');
+        const res = await chrome.storage.local.get(['authToken', 'isCapturing']);
+        if (res.isCapturing) {
+            chrome.runtime.sendMessage({ action: "STOP_CAPTURE" });
+        }
+        if (res.authToken && serverUrl) {
+            try {
+                await fetch(`${serverUrl}/api/auth/revoke-token`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${res.authToken}`
+                    },
+                    body: JSON.stringify({ token: res.authToken })
+                });
+            } catch (e) {}
+        }
+        await chrome.storage.local.remove(['authToken', 'authEmail']);
+        renderAuthState(null, null);
     });
 
     async function ensureMicrophonePermission() {

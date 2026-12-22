@@ -73,11 +73,21 @@ def test_frontend_served_and_health_endpoint():
     assert health["engine"] == "Flask + Flask-SocketIO (threading)"
 
 
+def _get_authed_client(app_module, prefix="user"):
+    import uuid
+    email = f"{prefix}_{uuid.uuid4().hex[:8]}@example.com"
+    password = "secret-password-123"
+    client = app_module.app.test_client()
+    res = client.post("/api/auth/register", json={"email": email, "password": password, "name": prefix})
+    assert res.status_code == 201, res.get_data(as_text=True)
+    return client, email, password
+
+
 def test_shared_active_sessions_and_idempotent_end():
     from unittest.mock import patch
     import app as app_module
 
-    client = app_module.app.test_client()
+    client, _, _ = _get_authed_client(app_module, "shared")
 
     # Clear any active sessions first
     for sid in list(app_module.state_manager.list_active()):
@@ -128,7 +138,7 @@ def test_join_mode_validation_and_bot_guard():
     from unittest.mock import patch
     import app as app_module
 
-    client = app_module.app.test_client()
+    client, _, _ = _get_authed_client(app_module, "joinguard")
 
     with patch.object(app_module.bot_launcher, "launch_bot") as mock_launch:
         # Missing or invalid mode -> 400
@@ -163,7 +173,7 @@ def test_silent_session_no_fake_data():
     from unittest.mock import patch
     import app as app_module
 
-    client = app_module.app.test_client()
+    client, _, _ = _get_authed_client(app_module, "silent")
     join_res = client.post("/api/join", json={"url": "http://localhost", "mode": "mic", "industry": "manufacturing", "email": "test@example.com"})
     assert join_res.status_code == 200
     session_id = join_res.get_json()["session_id"]
@@ -221,7 +231,7 @@ def test_bot_process_audio_saves_to_history():
 
     assert "TARGET_SAMPLES = 80000" in AUDIO_CAPTURE_INIT_SCRIPT, "Bot capture script must buffer 5s (80000 samples)"
 
-    client = app_module.app.test_client()
+    client, _, _ = _get_authed_client(app_module, "bothist")
     with patch.object(app_module.bot_launcher, "launch_bot", return_value="Google Meet"):
         res = client.post("/api/join", json={"url": "https://meet.google.com/bot-hist", "mode": "bot", "industry": "manufacturing"})
         assert res.status_code == 200
@@ -278,7 +288,7 @@ def test_single_bot_limit_and_disable_gpu():
         assert "--disable-gpu" in src, f"{mod.__name__} must pass --disable-gpu"
         assert "add_init_script(AUDIO_CAPTURE_INIT_SCRIPT)" in src, f"{mod.__name__} must inject capture script before goto"
 
-    client = app_module.app.test_client()
+    client, _, _ = _get_authed_client(app_module, "botlimit")
     blocker_event = threading.Event()
 
     class BlockingBot:
@@ -380,7 +390,7 @@ def test_api_upload_endpoint_returns_processing():
     sf.write(wav_buffer, np.zeros(16000, dtype=np.float32), 16000, format="WAV", subtype="PCM_16")
     wav_buffer.seek(0)
 
-    client = app_module.app.test_client()
+    client, _, _ = _get_authed_client(app_module, "upload")
     with patch.object(app_module, "enqueue_uploaded_file", return_value=1) as mock_enq:
         res = client.post(
             "/api/upload",
@@ -400,7 +410,8 @@ def test_queue_worker_order_and_behind_warning():
     from unittest.mock import patch
     import app as app_module
 
-    join_res = app_module.app.test_client().post("/api/join", json={"url": "http://localhost", "mode": "mic", "industry": "manufacturing"})
+    client, _, _ = _get_authed_client(app_module, "queue")
+    join_res = client.post("/api/join", json={"url": "http://localhost", "mode": "mic", "industry": "manufacturing"})
     session_id = join_res.get_json()["session_id"]
 
     # Slow mock transcribe_chunk to test queue buildup and ordering
@@ -412,7 +423,7 @@ def test_queue_worker_order_and_behind_warning():
         processed_order.append(idx)
         return f"Line {idx}"
 
-    sio_client = app_module.socketio.test_client(app_module.app)
+    sio_client = app_module.socketio.test_client(app_module.app, flask_test_client=client)
     sio_client.emit("join_session", {"session_id": session_id})
     sio_client.get_received()  # clear join ack
 
@@ -426,11 +437,172 @@ def test_queue_worker_order_and_behind_warning():
         warnings = [pkt for pkt in received if pkt["name"] == "processing_warning"]
         assert len(warnings) >= 1, "Expected processing_warning when queue exceeds threshold"
 
-        end_res = app_module.app.test_client().post("/api/end", json={"session_id": session_id})
+        end_res = client.post("/api/end", json={"session_id": session_id})
         assert end_res.status_code == 200
         assert processed_order == ["chunk_0", "chunk_1", "chunk_2", "chunk_3", "chunk_4"]
 
     sio_client.disconnect()
+
+
+def test_auth_register_login_logout_and_default_email():
+    import app as app_module
+
+    client, email, password = _get_authed_client(app_module, "authflow")
+    user_row = app_module.db.get_user_by_email(email)
+    assert user_row is not None
+    assert user_row["password_hash"] != password, "Password must be hashed with Werkzeug"
+
+    me_res = client.get("/api/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.get_json()["user"]["email"] == email
+
+    # Default report email uses logged-in user's email
+    join_res = client.post("/api/join", json={"url": "http://localhost", "mode": "mic", "industry": "manufacturing"})
+    assert join_res.status_code == 200
+    sid = join_res.get_json()["session_id"]
+    assert app_module.state_manager.get(sid)["email"] == email
+    assert app_module.db.get_meeting(sid)["email"] == email
+    client.post("/api/end", json={"session_id": sid})
+
+    # Logout and re-login
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "wrong"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": password}).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_db_migration_preserves_existing_meetings():
+    import sqlite3
+    import tempfile
+    from database import Database
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".db") as tf:
+        db_file = tf.name
+
+    try:
+        conn = sqlite3.connect(db_file)
+        try:
+            conn.executescript("""
+                CREATE TABLE meetings (
+                    meeting_id TEXT PRIMARY KEY,
+                    platform TEXT,
+                    industry TEXT,
+                    email TEXT,
+                    status TEXT DEFAULT 'active',
+                    created_at TEXT,
+                    ended_at TEXT
+                );
+                CREATE TABLE transcript_lines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    meeting_id TEXT,
+                    speaker TEXT,
+                    text TEXT,
+                    emotion TEXT,
+                    emotion_confidence REAL,
+                    jargon_terms TEXT,
+                    insight TEXT,
+                    timestamp TEXT
+                );
+                INSERT INTO meetings (meeting_id, platform, industry, email, status, created_at)
+                VALUES ('sess_legacy_001', 'Zoom', 'manufacturing', 'legacy@example.com', 'ended', '2026-01-01T00:00:00');
+                INSERT INTO transcript_lines (meeting_id, speaker, text, emotion, timestamp)
+                VALUES ('sess_legacy_001', 'Speaker 1', 'Legacy preserved line', 'Neutral', '0:05');
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+
+        migrated_db = Database(db_path=db_file)
+        conn2 = sqlite3.connect(db_file)
+        try:
+            cols = {r[1] for r in conn2.execute("PRAGMA table_info(meetings)").fetchall()}
+            assert "user_id" in cols, "Migration must add user_id column to meetings"
+        finally:
+            conn2.close()
+        legacy_meeting = migrated_db.get_meeting("sess_legacy_001")
+        assert legacy_meeting is not None
+        assert legacy_meeting["platform"] == "Zoom"
+        legacy_lines = migrated_db.get_transcript("sess_legacy_001")
+        assert len(legacy_lines) == 1 and legacy_lines[0]["text"] == "Legacy preserved line"
+    finally:
+        if os.path.exists(db_file):
+            os.remove(db_file)
+
+
+def test_user_isolation_rest_and_socket():
+    import base64
+    import app as app_module
+
+    # Unauthenticated REST and Socket.IO must be rejected
+    anon_client = app_module.app.test_client()
+    assert anon_client.get("/api/history").status_code == 401
+    assert anon_client.get("/api/sessions/active").status_code == 401
+    assert anon_client.post("/api/join", json={"mode": "mic"}).status_code == 401
+    anon_sio = app_module.socketio.test_client(app_module.app)
+    assert not anon_sio.is_connected(), "Unauthenticated Socket.IO client must be rejected"
+
+    client_a, _, _ = _get_authed_client(app_module, "user_a")
+    client_b, _, _ = _get_authed_client(app_module, "user_b")
+
+    # User A creates an extension session
+    join_a = client_a.post("/api/join", json={"url": "https://meet.google.com/aaa", "mode": "extension", "industry": "manufacturing"})
+    assert join_a.status_code == 200
+    sess_a = join_a.get_json()["session_id"]
+
+    # User B cannot see User A's session in active/meetings/history
+    assert client_b.get("/api/sessions/active").get_json()["extension_session"] is None
+    assert all(m["meeting_id"] != sess_a for m in client_b.get("/api/meetings").get_json())
+    assert all(m["meeting_id"] != sess_a for m in client_b.get("/api/history").get_json())
+
+    # User B cannot read or end User A's meeting over REST
+    assert client_b.get(f"/api/state/{sess_a}").status_code == 403
+    assert client_b.get(f"/api/meeting/{sess_a}/transcript").status_code == 403
+    assert client_b.get(f"/api/meeting/{sess_a}/summary").status_code == 403
+    assert client_b.get(f"/api/bot/status/{sess_a}").status_code == 403
+    assert client_b.post("/api/end", json={"session_id": sess_a}).status_code == 403
+    assert app_module.state_manager.get(sess_a)["active"] is True
+
+    # User B cannot join or stream audio into User A's Socket.IO room
+    sio_b = app_module.socketio.test_client(app_module.app, flask_test_client=client_b)
+    assert sio_b.is_connected()
+    sio_b.emit("join_session", {"session_id": sess_a})
+    sio_b.emit("join_room", {"meeting_id": sess_a})
+    b64 = base64.b64encode(b"fake_audio").decode("ascii")
+    sio_b.emit("audio_chunk", {"session_id": sess_a, "chunk": b64})
+    pkts_b = sio_b.get_received()
+    assert not any(p["name"] == "session_joined" for p in pkts_b), "User B must not join User A's socket room"
+    assert sum(1 for p in pkts_b if p["name"] == "auth_error") == 3
+    sio_b.disconnect()
+
+    # User A can end their own session cleanly
+    assert client_a.post("/api/end", json={"session_id": sess_a}).status_code == 200
+
+
+def test_extension_revocable_token():
+    import app as app_module
+
+    client, email, password = _get_authed_client(app_module, "extuser")
+    tok_res = client.post("/api/auth/extension-token", json={"email": email, "password": password})
+    assert tok_res.status_code == 200
+    token = tok_res.get_json()["token"]
+    assert token and token != password
+
+    # Separate client using Bearer token (no cookies)
+    ext_http = app_module.app.test_client()
+    assert ext_http.get("/api/sessions/active", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+    # Socket.IO auth with Bearer token
+    ext_sio = app_module.socketio.test_client(app_module.app, auth={"token": token})
+    assert ext_sio.is_connected()
+    ext_sio.disconnect()
+
+    # Revoke token -> REST and Socket.IO reject it immediately
+    rev_res = ext_http.post("/api/auth/revoke-token", headers={"Authorization": f"Bearer {token}"}, json={"token": token})
+    assert rev_res.status_code == 200
+    assert ext_http.get("/api/sessions/active", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    revoked_sio = app_module.socketio.test_client(app_module.app, auth={"token": token})
+    assert not revoked_sio.is_connected()
 
 def test_analyze_line():
     text = "We need to calculate the OEE of our assembly line to identify bottlenecks."
@@ -480,6 +652,10 @@ if __name__ == "__main__":
     
     tests = [
         ("CPU-only & SocketIO threading test", test_cpu_only_and_socketio_threading),
+        ("Auth register/login/logout & default email test", test_auth_register_login_logout_and_default_email),
+        ("DB migration preserves existing meetings test", test_db_migration_preserves_existing_meetings),
+        ("User isolation (REST & Socket.IO) test", test_user_isolation_rest_and_socket),
+        ("Extension revocable token test", test_extension_revocable_token),
         ("Frontend served at / & /api/health test", test_frontend_served_and_health_endpoint),
         ("Shared active sessions & idempotent /api/end test", test_shared_active_sessions_and_idempotent_end),
         ("Join mode validation & bot guard test", test_join_mode_validation_and_bot_guard),

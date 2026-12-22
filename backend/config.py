@@ -1,4 +1,5 @@
 import os
+import secrets
 from dotenv import load_dotenv
 
 _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +20,7 @@ load_dotenv()
 
 class Config:
     """Configuration class for VibeNote application."""
-    SECRET_KEY = os.environ.get("SECRET_KEY", "vibenote-secret-key-12345")
+    SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
     
     # API Keys
     GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")

@@ -202,6 +202,25 @@
         <input type="text" id="serverUrl" value="http://localhost:5000">
     </div>
 
+    <!-- Extension Account Auth (stores revocable token only, never password) -->
+    <div id="authLoggedOutBox" class="info-card" style="margin-top: 0; margin-bottom: 12px;">
+        <div class="form-group" style="margin-bottom: 8px;">
+            <label for="extEmail">Account Email</label>
+            <input type="email" id="extEmail" placeholder="you@company.com">
+        </div>
+        <div class="form-group" style="margin-bottom: 8px;">
+            <label for="extPassword">Password</label>
+            <input type="password" id="extPassword" placeholder="Password">
+        </div>
+        <div id="extAuthError" style="display: none; color: var(--danger); font-size: 11px; margin-bottom: 8px;"></div>
+        <button class="btn-start" id="extLoginBtn" type="button">Sign In to Extension</button>
+    </div>
+
+    <div id="authLoggedInBox" class="status-section" style="display: none; margin-bottom: 12px; gap: 8px;">
+        <span id="extUserEmail" style="font-size: 11px; color: var(--secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></span>
+        <button id="extLogoutBtn" type="button" style="width: auto; padding: 5px 8px; font-size: 11px; background: rgba(239, 68, 68, 0.2); color: #fca5a5;">Sign Out</button>
+    </div>
+
     <div class="form-group">
         <label for="industry">Industry Context</label>
         <select id="industry">

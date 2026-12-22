@@ -1,32 +1,75 @@
-import sqlite3, json, threading
+import contextlib
+import sqlite3, json, threading, hashlib, secrets
 from datetime import datetime
 import os
 
 # Create in backend folder
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vibenote.db")
 
+
+def _hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
 class Database:
-    def __init__(self):
+    def __init__(self, db_path: str | None = None):
+        self.db_path = db_path or DB_PATH
         self._lock = threading.Lock()
         self._init_db()
 
+    @contextlib.contextmanager
     def _get_conn(self):
-        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn = sqlite3.connect(self.db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _migrate_schema(self, conn):
+        """Idempotently migrates existing databases to add user_id on meetings without losing data."""
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(meetings)").fetchall()}
+        if "user_id" not in cols:
+            conn.execute("ALTER TABLE meetings ADD COLUMN user_id INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_meetings_user_id ON meetings(user_id)")
 
     def _init_db(self):
-        """Create tables if they don't exist"""
+        """Create tables if they don't exist and run migrations."""
         with self._get_conn() as conn:
             conn.executescript("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    email TEXT UNIQUE NOT NULL,
+                    name TEXT,
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS api_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_hash TEXT UNIQUE NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    label TEXT DEFAULT 'chrome-extension',
+                    revoked INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(id)
+                );
+
                 CREATE TABLE IF NOT EXISTS meetings (
                     meeting_id TEXT PRIMARY KEY,
+                    user_id INTEGER,
                     platform TEXT,
                     industry TEXT,
                     email TEXT,
                     status TEXT DEFAULT 'active',
                     created_at TEXT,
-                    ended_at TEXT
+                    ended_at TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(id)
                 );
 
                 CREATE TABLE IF NOT EXISTS transcript_lines (
@@ -55,15 +98,89 @@ class Database:
                     FOREIGN KEY (meeting_id) REFERENCES meetings(meeting_id)
                 );
             """)
+            self._migrate_schema(conn)
 
-    def save_meeting(self, meeting_id, platform, industry, email=None):
+    # User & Token operations
+    def create_user(self, email: str, password_hash: str, name: str | None = None) -> dict:
+        clean_email = email.strip().lower()
+        created_at = datetime.utcnow().isoformat()
+        with self._lock:
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "INSERT INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)",
+                    (clean_email, (name or "").strip() or None, password_hash, created_at),
+                )
+                user_id = cur.lastrowid
+        return {"id": user_id, "email": clean_email, "name": (name or "").strip() or None, "created_at": created_at}
+
+    def get_user_by_email(self, email: str) -> dict | None:
+        clean_email = email.strip().lower()
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE email=?", (clean_email,)).fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_id(self, user_id: int) -> dict | None:
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id=?", (int(user_id),)).fetchone()
+            return dict(row) if row else None
+
+    def create_api_token(self, user_id: int, label: str = "chrome-extension") -> str:
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_token(raw_token)
+        now = datetime.utcnow().isoformat()
+        with self._lock:
+            with self._get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO api_tokens (token_hash, user_id, label, revoked, created_at) VALUES (?, ?, ?, 0, ?)",
+                    (token_hash, int(user_id), label, now),
+                )
+        return raw_token
+
+    def get_user_by_token(self, raw_token: str) -> dict | None:
+        if not raw_token:
+            return None
+        token_hash = _hash_token(raw_token)
+        now = datetime.utcnow().isoformat()
+        with self._lock:
+            with self._get_conn() as conn:
+                row = conn.execute("""
+                    SELECT u.* FROM api_tokens t
+                    JOIN users u ON u.id = t.user_id
+                    WHERE t.token_hash=? AND t.revoked=0
+                """, (token_hash,)).fetchone()
+                if row:
+                    conn.execute("UPDATE api_tokens SET last_used_at=? WHERE token_hash=?", (now, token_hash))
+                    return dict(row)
+                return None
+
+    def revoke_api_token(self, raw_token: str, user_id: int | None = None) -> bool:
+        if not raw_token:
+            return False
+        token_hash = _hash_token(raw_token)
+        with self._lock:
+            with self._get_conn() as conn:
+                if user_id is not None:
+                    cur = conn.execute(
+                        "UPDATE api_tokens SET revoked=1 WHERE token_hash=? AND user_id=?",
+                        (token_hash, int(user_id)),
+                    )
+                else:
+                    cur = conn.execute("UPDATE api_tokens SET revoked=1 WHERE token_hash=?", (token_hash,))
+                return cur.rowcount > 0
+
+    def revoke_all_user_tokens(self, user_id: int):
+        with self._lock:
+            with self._get_conn() as conn:
+                conn.execute("UPDATE api_tokens SET revoked=1 WHERE user_id=?", (int(user_id),))
+
+    def save_meeting(self, meeting_id, platform, industry, email=None, user_id=None):
         with self._lock:
             with self._get_conn() as conn:
                 conn.execute("""
                     INSERT OR REPLACE INTO meetings 
-                    (meeting_id, platform, industry, email, created_at)
-                    VALUES (?, ?, ?, ?, ?)
-                """, (meeting_id, platform, industry, email,
+                    (meeting_id, user_id, platform, industry, email, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (meeting_id, user_id, platform, industry, email,
                       datetime.utcnow().isoformat()))
 
     def save_transcript_line(self, meeting_id: str, line: dict):
@@ -150,14 +267,23 @@ class Database:
                 d[field] = json.loads(d[field] or "[]")
             return d
 
-    def get_all_meetings(self) -> list[dict]:
+    def get_all_meetings(self, user_id: int | None = None) -> list[dict]:
         with self._get_conn() as conn:
-            rows = conn.execute("""
-                SELECT m.*, s.overall_sentiment 
-                FROM meetings m
-                LEFT JOIN summaries s ON m.meeting_id = s.meeting_id
-                ORDER BY m.created_at DESC
-            """).fetchall()
+            if user_id is not None:
+                rows = conn.execute("""
+                    SELECT m.*, s.overall_sentiment 
+                    FROM meetings m
+                    LEFT JOIN summaries s ON m.meeting_id = s.meeting_id
+                    WHERE m.user_id=?
+                    ORDER BY m.created_at DESC
+                """, (int(user_id),)).fetchall()
+            else:
+                rows = conn.execute("""
+                    SELECT m.*, s.overall_sentiment 
+                    FROM meetings m
+                    LEFT JOIN summaries s ON m.meeting_id = s.meeting_id
+                    ORDER BY m.created_at DESC
+                """).fetchall()
             return [dict(r) for r in rows]
 
 # Single global instance

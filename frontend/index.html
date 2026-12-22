@@ -613,6 +613,9 @@
                 <button class="btn btn-primary" id="startLiveBtn"><i class="fa-solid fa-microphone"></i> Start Live Session</button>
                 <button class="btn btn-secondary" id="uploadBtn"><i class="fa-solid fa-cloud-arrow-up"></i> Upload Recording</button>
                 <button class="btn btn-danger" id="endBtn" style="display: none;"><i class="fa-solid fa-circle-stop"></i> End Meeting</button>
+                <span id="authUserBadge" style="display: none; font-size: 12px; color: var(--text-muted); padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.03);"></span>
+                <button class="btn btn-secondary" id="logoutBtn" style="display: none;"><i class="fa-solid fa-right-from-bracket"></i> Logout</button>
+                <button class="btn btn-secondary" id="openAuthBtn"><i class="fa-solid fa-user"></i> Sign In</button>
                 
                 <input type="file" id="audioFileInput" style="display: none;" accept="audio/*">
             </div>
@@ -789,10 +792,39 @@
         </div>
     </div>
 
+    <!-- Auth Modal (Login / Register) -->
+    <div class="modal-overlay" id="authModal">
+        <div class="modal-card" style="width: 400px;">
+            <h3 class="modal-title"><i class="fa-solid fa-user-shield"></i> VibeNote Account</h3>
+            <div class="modal-tabs" style="display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
+                <button class="nav-tab active" id="authTabLogin" type="button">Sign In</button>
+                <button class="nav-tab" id="authTabRegister" type="button">Register</button>
+            </div>
+            <form id="authForm" style="display: flex; flex-direction: column; gap: 12px;">
+                <div id="authNameGroup" style="display: none;">
+                    <label for="authNameInput" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Name (optional)</label>
+                    <input type="text" id="authNameInput" placeholder="Your name" style="width: 100%; box-sizing: border-box; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;">
+                </div>
+                <div>
+                    <label for="authEmailInput" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Email</label>
+                    <input type="email" id="authEmailInput" required placeholder="you@company.com" style="width: 100%; box-sizing: border-box; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;">
+                </div>
+                <div>
+                    <label for="authPasswordInput" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Password</label>
+                    <input type="password" id="authPasswordInput" required minlength="6" placeholder="At least 6 characters" style="width: 100%; box-sizing: border-box; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;">
+                </div>
+                <div id="authErrorMsg" style="display: none; color: var(--emo-negative); font-size: 12.5px;"></div>
+                <button class="btn btn-primary" id="authSubmitBtn" type="submit" style="width: 100%; justify-content: center;">Sign In</button>
+            </form>
+        </div>
+    </div>
+
     <script>
         // State variables
         let currentSessionId = null;
         let isLiveActive = false;
+        let currentUser = null;
+        let authMode = 'login';
         let timelineChart = null;
         let speakerData = {}; // Maps speaker name -> array of emotion scores
         let timestamps = []; // Timeline x-axis labels
@@ -812,8 +844,8 @@
         // Base URL: relative when served by Flask, localhost fallback only if opened via file://
         const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
 
-        // Connect to Socket.IO backend
-        const socket = io(API_BASE || undefined);
+        // Socket.IO connection (initialized after authentication)
+        let socket = null;
 
         const statusDot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
@@ -828,25 +860,211 @@
         const topicsPlaceholder = document.getElementById('topicsPlaceholder');
         const topicCloud = document.getElementById('topicCloud');
         const reportPanel = document.getElementById('reportPanel');
+        const authModal = document.getElementById('authModal');
+        const authForm = document.getElementById('authForm');
+        const authTabLogin = document.getElementById('authTabLogin');
+        const authTabRegister = document.getElementById('authTabRegister');
+        const authNameGroup = document.getElementById('authNameGroup');
+        const authNameInput = document.getElementById('authNameInput');
+        const authEmailInput = document.getElementById('authEmailInput');
+        const authPasswordInput = document.getElementById('authPasswordInput');
+        const authErrorMsg = document.getElementById('authErrorMsg');
+        const authSubmitBtn = document.getElementById('authSubmitBtn');
+        const authUserBadge = document.getElementById('authUserBadge');
+        const logoutBtn = document.getElementById('logoutBtn');
+        const openAuthBtn = document.getElementById('openAuthBtn');
 
-        // Socket IO event listeners
-        socket.on('connect', () => {
-            console.log("Connected to VibeNote Socket Server!");
-            statusDot.className = 'status-dot active';
-            if (isLiveActive && currentSessionId) {
-                socket.emit('join_room', { meeting_id: currentSessionId });
-                socket.emit('join_session', { session_id: currentSessionId });
+        function setAuthMode(mode) {
+            authMode = mode;
+            authErrorMsg.style.display = 'none';
+            if (mode === 'register') {
+                authTabRegister.classList.add('active');
+                authTabLogin.classList.remove('active');
+                authNameGroup.style.display = 'block';
+                authSubmitBtn.textContent = 'Create Account';
             } else {
-                statusText.textContent = "Connected";
-                syncActiveExtensionSession();
+                authTabLogin.classList.add('active');
+                authTabRegister.classList.remove('active');
+                authNameGroup.style.display = 'none';
+                authSubmitBtn.textContent = 'Sign In';
+            }
+        }
+
+        authTabLogin.addEventListener('click', () => setAuthMode('login'));
+        authTabRegister.addEventListener('click', () => setAuthMode('register'));
+        openAuthBtn.addEventListener('click', () => {
+            setAuthMode('login');
+            authModal.classList.add('active');
+        });
+
+        function applyAuthenticatedUser(user) {
+            currentUser = user;
+            authModal.classList.remove('active');
+            authUserBadge.textContent = user.email;
+            authUserBadge.style.display = 'inline-block';
+            logoutBtn.style.display = 'inline-flex';
+            openAuthBtn.style.display = 'none';
+            const reportEmailEl = document.getElementById('reportEmail');
+            if (reportEmailEl && !reportEmailEl.value) {
+                reportEmailEl.value = user.email;
+            }
+            connectDashboardSocket();
+            loadHistory();
+        }
+
+        function applyLoggedOutState() {
+            currentUser = null;
+            if (socket) {
+                socket.disconnect();
+            }
+            resetLiveControls();
+            resetDashboard();
+            authUserBadge.style.display = 'none';
+            logoutBtn.style.display = 'none';
+            openAuthBtn.style.display = 'inline-flex';
+            document.getElementById('reportEmail').value = '';
+            statusDot.className = 'status-dot';
+            statusText.textContent = 'Sign In Required';
+            historyTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:40px;color:var(--text-muted);">Sign in to view your meeting history.</td></tr>`;
+            authModal.classList.add('active');
+        }
+
+        authForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            authErrorMsg.style.display = 'none';
+            const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+            const payload = {
+                email: authEmailInput.value.trim(),
+                password: authPasswordInput.value,
+            };
+            if (authMode === 'register') {
+                payload.name = authNameInput.value.trim();
+            }
+            try {
+                const res = await fetch(`${API_BASE}${endpoint}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (res.status === 401) {
+                    applyLoggedOutState();
+                    return;
+                }
+                if (!res.ok || data.status === 'error') {
+                    authErrorMsg.textContent = data.message || 'Authentication failed.';
+                    authErrorMsg.style.display = 'block';
+                    return;
+                }
+                authPasswordInput.value = '';
+                applyAuthenticatedUser(data.user);
+            } catch (err) {
+                authErrorMsg.textContent = 'Could not reach server.';
+                authErrorMsg.style.display = 'block';
             }
         });
 
-        socket.on('disconnect', () => {
-            console.log("Disconnected from VibeNote Socket Server!");
-            statusDot.className = 'status-dot';
-            statusText.textContent = "Disconnected";
+        logoutBtn.addEventListener('click', async () => {
+            try {
+                await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' });
+            } catch (e) {}
+            applyLoggedOutState();
         });
+
+        function connectDashboardSocket() {
+            if (socket) {
+                if (!socket.connected) socket.connect();
+                return;
+            }
+            socket = io(API_BASE || undefined, { withCredentials: true });
+
+            socket.on('connect', () => {
+                console.log("Connected to VibeNote Socket Server!");
+                statusDot.className = 'status-dot active';
+                if (isLiveActive && currentSessionId) {
+                    socket.emit('join_room', { meeting_id: currentSessionId });
+                    socket.emit('join_session', { session_id: currentSessionId });
+                } else {
+                    statusText.textContent = "Connected";
+                    syncActiveExtensionSession();
+                }
+            });
+
+            socket.on('disconnect', () => {
+                console.log("Disconnected from VibeNote Socket Server!");
+                statusDot.className = 'status-dot';
+                statusText.textContent = currentUser ? "Disconnected" : "Sign In Required";
+            });
+
+            socket.on('auth_error', (data) => {
+                showToastNotification({ type: 'error', title: 'Authentication Error', message: data?.message || 'Unauthorized socket action.' });
+            });
+
+            socket.on('session_started', (data) => {
+                if (data && data.mode === 'extension' && !isLiveActive && !currentSessionId) {
+                    console.log("Extension started a shared session:", data.session_id);
+                    attachToSharedSession(data);
+                }
+            });
+
+            socket.on('session_ended', (data) => {
+                if (data && currentSessionId && (data.session_id === currentSessionId || data.meeting_id === currentSessionId)) {
+                    console.log("Shared session ended:", currentSessionId);
+                    resetLiveControls();
+                }
+            });
+
+            socket.on('transcript_line', (data) => {
+                console.log("Received transcript line:", data);
+                appendTranscriptBubble(data);
+                updateTimelineChartData(data);
+            });
+
+            socket.on('topics_update', (topics) => {
+                console.log("Received topics update:", topics);
+                renderTopicCloud(topics);
+            });
+
+            socket.on('final_report', (data) => {
+                console.log("Received final report compilation:", data);
+                renderFinalReport(data);
+                progressContainer.style.display = 'none';
+                if (isLiveActive) {
+                    resetLiveControls();
+                }
+            });
+
+            socket.on('bot_notification', (data) => {
+                showToastNotification(data);
+                if (data && data.type === 'blocked') {
+                    statusText.textContent = 'Bot Blocked';
+                }
+            });
+
+            socket.on('bot_error', (data) => {
+                showToastNotification({ type: 'error', title: 'Meeting Bot Error', message: data.error || 'Bot failed.' });
+                if (isLiveActive) {
+                    statusText.textContent = 'Bot Error';
+                }
+            });
+
+            socket.on('upload_progress', (data) => {
+                if (!data || !data.message) return;
+                if (data.stage === 'diarization_warning') {
+                    showToastNotification({ type: 'lobby_timeout', title: 'Speaker Diarization Notice', message: data.message });
+                } else if (data.stage === 'complete') {
+                    statusText.textContent = socket && socket.connected ? 'Connected' : 'Disconnected';
+                } else {
+                    statusText.textContent = data.message;
+                }
+            });
+
+            socket.on('processing_warning', (data) => {
+                console.warn("Processing warning:", data);
+                showWarningBanner(data.message || "Audio processing is behind.");
+            });
+        }
 
         async function attachToSharedSession(session) {
             if (!session || (!session.session_id && !session.meeting_id)) return;
@@ -908,80 +1126,11 @@
             startLiveBtn.style.display = 'inline-flex';
             uploadBtn.style.display = 'inline-flex';
 
-            statusDot.className = socket.connected ? 'status-dot active' : 'status-dot';
-            statusText.textContent = socket.connected ? "Connected" : "Disconnected";
+            statusDot.className = socket && socket.connected ? 'status-dot active' : 'status-dot';
+            statusText.textContent = socket && socket.connected ? "Connected" : (currentUser ? "Disconnected" : "Sign In Required");
             isLiveActive = false;
             currentSessionId = null;
         }
-
-        socket.on('session_started', (data) => {
-            if (data && data.mode === 'extension' && !isLiveActive && !currentSessionId) {
-                console.log("Extension started a shared session:", data.session_id);
-                attachToSharedSession(data);
-            }
-        });
-
-        socket.on('session_ended', (data) => {
-            if (data && currentSessionId && (data.session_id === currentSessionId || data.meeting_id === currentSessionId)) {
-                console.log("Shared session ended:", currentSessionId);
-                resetLiveControls();
-            }
-        });
-
-        // Real-Time Transcript Line Received
-        socket.on('transcript_line', (data) => {
-            console.log("Received transcript line:", data);
-            appendTranscriptBubble(data);
-            updateTimelineChartData(data);
-        });
-
-        // Real-Time Topics Received
-        socket.on('topics_update', (topics) => {
-            console.log("Received topics update:", topics);
-            renderTopicCloud(topics);
-        });
-
-        // Final Aggregate Report Completed
-        socket.on('final_report', (data) => {
-            console.log("Received final report compilation:", data);
-            renderFinalReport(data);
-            progressContainer.style.display = 'none';
-            if (isLiveActive) {
-                resetLiveControls();
-            }
-        });
-
-        // Bot Notification Events
-        socket.on('bot_notification', (data) => {
-            showToastNotification(data);
-            if (data && data.type === 'blocked') {
-                statusText.textContent = 'Bot Blocked';
-            }
-        });
-
-        socket.on('bot_error', (data) => {
-            showToastNotification({ type: 'error', title: 'Meeting Bot Error', message: data.error || 'Bot failed.' });
-            if (isLiveActive) {
-                statusText.textContent = 'Bot Error';
-            }
-        });
-
-        socket.on('upload_progress', (data) => {
-            if (!data || !data.message) return;
-            if (data.stage === 'diarization_warning') {
-                showToastNotification({ type: 'lobby_timeout', title: 'Speaker Diarization Notice', message: data.message });
-            } else if (data.stage === 'complete') {
-                statusText.textContent = socket.connected ? 'Connected' : 'Disconnected';
-            } else {
-                statusText.textContent = data.message;
-            }
-        });
-
-        // Queue Backpressure Warning
-        socket.on('processing_warning', (data) => {
-            console.warn("Processing warning:", data);
-            showWarningBanner(data.message || "Audio processing is behind.");
-        });
 
         function showToastNotification(data) {
             let container = document.getElementById('toast-container');
@@ -1031,7 +1180,7 @@
             };
 
             recorder.onstop = () => {
-                if (chunks.length > 0 && currentSessionId && socket.connected) {
+                if (chunks.length > 0 && currentSessionId && socket && socket.connected) {
                     const blob = new Blob(chunks, { type: 'audio/webm' });
                     if (blob.size > 0) {
                         const reader = new FileReader();
@@ -1096,6 +1245,10 @@
                     body: JSON.stringify({ url: meetingUrl, industry: industry, email: reportEmail, mode: mode })
                 });
                 const data = await res.json();
+                if (res.status === 401) {
+                    applyLoggedOutState();
+                    return;
+                }
                 if (!res.ok || data.status === 'error') {
                     showToastNotification({ type: 'error', title: 'Session Error', message: data.message || 'Failed to start session' });
                     return;
@@ -1823,8 +1976,24 @@
         // Expose function globally for onclick event handlers
         window.showHistoryDetail = showHistoryDetail;
         
-        // Trigger initial history load on startup
-        loadHistory();
+        // Trigger initial auth check on startup
+        async function checkAuthAndInit() {
+            try {
+                const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.authenticated && data.user) {
+                        applyAuthenticatedUser(data.user);
+                        return;
+                    }
+                }
+            } catch (e) {
+                console.warn("Auth check failed:", e);
+            }
+            applyLoggedOutState();
+        }
+
+        checkAuthAndInit();
         
         // Expose formatDuration globally
         window.formatDuration = formatDuration;

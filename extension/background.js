@@ -5,6 +5,7 @@ let activeSessionId = null;
 let selectedIndustry = "manufacturing";
 let currentSpeaker = "Speaker 1";
 let serverUrl = "http://localhost:5000";
+let authToken = null;
 let activeTabId = null;
 let shouldStayConnected = false;
 let reconnectAttempts = 0;
@@ -19,8 +20,12 @@ async function restoreStateFromStorage() {
         'activeSessionId',
         'serverUrl',
         'industry',
-        'currentSpeaker'
+        'currentSpeaker',
+        'authToken'
     ]);
+    if (res.authToken) {
+        authToken = res.authToken;
+    }
     if (res.isCapturing && res.activeSessionId) {
         activeSessionId = res.activeSessionId;
         serverUrl = res.serverUrl || serverUrl;
@@ -28,6 +33,14 @@ async function restoreStateFromStorage() {
         currentSpeaker = res.currentSpeaker || currentSpeaker;
         shouldStayConnected = true;
     }
+}
+
+function authHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (authToken) {
+        headers['Authorization'] = `Bearer ${authToken}`;
+    }
+    return headers;
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -57,6 +70,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 return;
             }
 
+            const stored = await chrome.storage.local.get(['authToken']);
+            authToken = stored.authToken || null;
+            if (!authToken) {
+                sendResponse({ status: "error", error: "Please sign in inside the VibeNote extension first." });
+                return;
+            }
+
             const currentTab = tabs[0];
             activeTabId = currentTab.id;
 
@@ -64,7 +84,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 // 1. Attach to existing active extension-mode session if one exists, otherwise create one
                 let resolvedSessionId = null;
                 try {
-                    const activeRes = await fetch(`${serverUrl}/api/sessions/active`);
+                    const activeRes = await fetch(`${serverUrl}/api/sessions/active`, {
+                        headers: authHeaders()
+                    });
+                    if (activeRes.status === 401) {
+                        await chrome.storage.local.remove(['authToken', 'authEmail']);
+                        sendResponse({ status: "error", error: "Extension session expired or revoked. Please sign in again." });
+                        return;
+                    }
                     if (activeRes.ok) {
                         const activeData = await activeRes.json();
                         if (activeData && activeData.extension_session) {
@@ -79,11 +106,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 if (!resolvedSessionId) {
                     const joinResponse = await fetch(`${serverUrl}/api/join`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders({ 'Content-Type': 'application/json' }),
                         body: JSON.stringify({ url: currentTab.url, industry: selectedIndustry, mode: "extension" })
                     });
 
                     const joinData = await joinResponse.json();
+                    if (joinResponse.status === 401) {
+                        await chrome.storage.local.remove(['authToken', 'authEmail']);
+                        sendResponse({ status: "error", error: "Extension session expired or revoked. Please sign in again." });
+                        return;
+                    }
                     if (!joinResponse.ok || joinData.status === 'error') {
                         sendResponse({ status: "error", error: joinData.message || "Failed to join backend session" });
                         return;
@@ -215,7 +247,8 @@ function connectWebSocket(url) {
         const parsedUrl = new URL(url);
         const wsProtocol = parsedUrl.protocol === 'https:' ? 'wss:' : 'ws:';
         const basePath = parsedUrl.pathname.replace(/\/+$/, '');
-        const wsUrl = `${wsProtocol}//${parsedUrl.host}${basePath}/socket.io/?EIO=4&transport=websocket`;
+        const tokenQuery = authToken ? `&token=${encodeURIComponent(authToken)}` : '';
+        const wsUrl = `${wsProtocol}//${parsedUrl.host}${basePath}/socket.io/?EIO=4&transport=websocket${tokenQuery}`;
 
         console.log("Connecting WebSocket to:", wsUrl);
         ws = new WebSocket(wsUrl);
@@ -333,7 +366,7 @@ async function stopCapture(options = {}) {
         try {
             await fetch(`${serverUrl}/api/end`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: authHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({ session_id: sessionToEnd })
             });
             console.log("Backend session closed successfully.");
