@@ -1,95 +1,149 @@
+import io
 import os
 import sys
 import tempfile
+import threading
+import av
 import numpy as np
 import soundfile as sf
 import scipy.signal
-import whisper
 import torch
+from faster_whisper import WhisperModel
 
-# Module-level caches for Whisper models
-_whisper_base = None
-_whisper_small = None
-
-def get_base_model():
-    """Lazily loads and returns the Whisper 'base' model on CPU."""
-    global _whisper_base
-    if _whisper_base is None:
-        print("Loading Whisper 'base' model on CPU...", flush=True)
-        try:
-            # base model is ~140M parameters, suitable for fast CPU chunk processing
-            _whisper_base = whisper.load_model("base", device="cpu")
-            print("Whisper 'base' model loaded successfully.", flush=True)
-        except Exception as e:
-            print(f"Failed to load Whisper 'base' model: {e}", file=sys.stderr, flush=True)
-            raise e
-    return _whisper_base
-
-def get_small_model():
-    """Lazily loads and returns the Whisper 'small' model on CPU."""
-    global _whisper_small
-    if _whisper_small is None:
-        print("Loading Whisper 'small' model on CPU...", flush=True)
-        try:
-            # small model is ~240M parameters, providing better quality for batch uploads
-            _whisper_small = whisper.load_model("small", device="cpu")
-            print("Whisper 'small' model loaded successfully.", flush=True)
-        except Exception as e:
-            print(f"Failed to load Whisper 'small' model: {e}", file=sys.stderr, flush=True)
-            raise e
-    return _whisper_small
-
-
+from config import Config
 from vad import contains_speech
 
-def transcribe_chunk(audio_bytes: bytes) -> str | None:
-    """
-    Accepts raw audio bytes (webm/opus from browser), converts to 
-    16kHz float32 numpy array, runs VAD gate, and transcribes using the base model on CPU.
-    Returns None if silence or very short output.
-    """
-    if not audio_bytes or len(audio_bytes) == 0:
-        return None
-        
+# Limit PyTorch CPU threads so the web server stays responsive
+torch.set_num_threads(max(1, Config.WHISPER_CPU_THREADS))
+
+# Module-level caches for faster-whisper models (loaded once, reused across requests)
+_models: dict[str, WhisperModel] = {}
+_model_lock = threading.Lock()
+
+
+def _load_whisper_model(model_name: str) -> WhisperModel:
+    """Loads and caches a faster-whisper model explicitly on CPU with int8 quantization."""
+    with _model_lock:
+        if model_name not in _models:
+            print(
+                f"Loading faster-whisper '{model_name}' on CPU (compute_type=int8, cpu_threads={Config.WHISPER_CPU_THREADS})...",
+                flush=True,
+            )
+            try:
+                _models[model_name] = WhisperModel(
+                    model_name,
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=Config.WHISPER_CPU_THREADS,
+                )
+                print(f"faster-whisper '{model_name}' loaded successfully.", flush=True)
+            except Exception as e:
+                print(f"Failed to load faster-whisper '{model_name}': {e}", file=sys.stderr, flush=True)
+                raise
+        return _models[model_name]
+
+
+def get_live_model() -> WhisperModel:
+    """Returns the cached live transcription model on CPU."""
+    return _load_whisper_model(Config.WHISPER_LIVE_MODEL)
+
+
+def get_upload_model() -> WhisperModel:
+    """Returns the cached upload transcription model on CPU."""
+    return _load_whisper_model(Config.WHISPER_UPLOAD_MODEL)
+
+
+def load_models_at_startup() -> dict[str, str]:
+    """Preloads live and upload speech models at server startup."""
+    get_live_model()
+    get_upload_model()
+    return {
+        "live_model": Config.WHISPER_LIVE_MODEL,
+        "upload_model": Config.WHISPER_UPLOAD_MODEL,
+        "device": "cpu",
+        "compute_type": "int8",
+        "cpu_threads": Config.WHISPER_CPU_THREADS,
+    }
+
+
+def _decode_with_pyav(source) -> np.ndarray:
+    """Decodes a file path or file-like object to 16kHz mono float32 numpy array using PyAV."""
+    resampler = av.audio.resampler.AudioResampler(
+        format="s16",
+        layout="mono",
+        rate=16000,
+    )
+    raw_buffer = io.BytesIO()
+    with av.open(source, mode="r") as container:
+        for frame in container.decode(audio=0):
+            for resampled in resampler.resample(frame):
+                raw_buffer.write(resampled.to_ndarray())
+        # Flush any buffered samples from resampler
+        for resampled in resampler.resample(None):
+            raw_buffer.write(resampled.to_ndarray())
+
+    if raw_buffer.getbuffer().nbytes == 0:
+        return np.array([], dtype=np.float32)
+
+    return np.frombuffer(raw_buffer.getbuffer(), dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _decode_chunk_to_16k_mono(audio_bytes: bytes) -> np.ndarray:
+    """Decodes raw audio bytes (e.g. WebM/Opus or WAV) to 16kHz float32 mono numpy array."""
+    # Fast path: in-memory decode via PyAV
+    try:
+        return _decode_with_pyav(io.BytesIO(audio_bytes))
+    except Exception:
+        pass
+
+    # Fallback: write to a temporary file for container formats requiring seekable input
     temp_path = None
     try:
-        # Write binary chunk to a temporary file
         with tempfile.NamedTemporaryFile(delete=False, suffix=".webm") as temp_file:
             temp_file.write(audio_bytes)
             temp_path = temp_file.name
 
-        audio_array = None
-        
-        # Method A: Try parsing and reading with soundfile
         try:
             data, samplerate = sf.read(temp_path)
-            
-            # Convert stereo to mono by averaging channels
             if len(data.shape) > 1:
                 data = data.mean(axis=1)
-                
-            # Resample to 16000Hz (required by Whisper)
             if samplerate != 16000:
                 num_samples = int(len(data) * 16000 / samplerate)
                 data = scipy.signal.resample(data, num_samples)
-                
-            audio_array = data.astype(np.float32)
+            return data.astype(np.float32)
         except Exception as sf_err:
-            # Method B Fallback: Use Whisper's internal ffmpeg-based audio loader
-            # This is extremely resilient against container wrapper formats (like WebM/Opus)
             try:
-                audio_array = whisper.load_audio(temp_path)
-            except Exception as ffmpeg_err:
-                raise RuntimeError(f"Audio loading failed. Soundfile: {sf_err}. ffmpeg: {ffmpeg_err}")
+                return _decode_with_pyav(temp_path)
+            except Exception as av_err:
+                raise RuntimeError(f"Audio loading failed. Soundfile: {sf_err}. PyAV: {av_err}")
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception as cleanup_err:
+                print(f"Error removing temp file {temp_path}: {cleanup_err}", file=sys.stderr, flush=True)
+
+
+def transcribe_chunk(audio_bytes: bytes) -> str | None:
+    """
+    Accepts raw audio bytes (complete WebM/Opus or WAV clip), converts to
+    16kHz float32 numpy array, runs VAD gate, and transcribes using faster-whisper on CPU.
+    Returns None if silence or very short output.
+    """
+    if not audio_bytes or len(audio_bytes) == 0:
+        return None
+
+    try:
+        audio_array = _decode_chunk_to_16k_mono(audio_bytes)
 
         # VAD gate — check before sending to Whisper
         if not contains_speech(audio_array):
             return None   # skip — no speech detected
 
-        # Run inference using the cached base model
-        model = get_base_model()
-        result = model.transcribe(audio_array, fp16=False, language='en')
-        text = result.get("text", "").strip()
+        # Run inference using the cached live model
+        model = get_live_model()
+        segments, _ = model.transcribe(audio_array, language="en")
+        text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
 
         # Additional guard: skip very short outputs (likely noise artifacts)
         if len(text) < 3:
@@ -99,19 +153,12 @@ def transcribe_chunk(audio_bytes: bytes) -> str | None:
 
     except Exception as e:
         print(f"Error in transcribe_chunk: {e}", file=sys.stderr, flush=True)
-        return ""
-    finally:
-        # Ensure temporary file cleanup
-        if temp_path and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception as cleanup_err:
-                print(f"Error removing temp file {temp_path}: {cleanup_err}", file=sys.stderr, flush=True)
+        return None
 
 
 def transcribe_file(file_path: str) -> list[dict]:
     """
-    Transcribes a full audio file from local path using the Whisper 'small' model on CPU.
+    Transcribes a full audio file from local path using the upload faster-whisper model on CPU.
     Returns segments in the format: [{"start": float, "end": float, "text": str, "speaker": "Unknown"}]
     """
     if not file_path or not os.path.exists(file_path):
@@ -119,23 +166,27 @@ def transcribe_file(file_path: str) -> list[dict]:
         return []
 
     try:
-        model = get_small_model()
-        print(f"Running Whisper 'small' model on file: {file_path}...", flush=True)
-        
-        # Transcribe without fp16 on CPU
-        result = model.transcribe(file_path, fp16=False)
-        
-        raw_segments = result.get("segments", [])
+        model = get_upload_model()
+        print(f"Running faster-whisper '{Config.WHISPER_UPLOAD_MODEL}' on CPU for file: {file_path}...", flush=True)
+
+        audio_array = _decode_with_pyav(file_path)
+        if len(audio_array) == 0:
+            return []
+
+        segments_iter, _ = model.transcribe(audio_array, vad_filter=True)
         transcribed_segments = []
-        
-        for seg in raw_segments:
+
+        for seg in segments_iter:
+            text = (seg.text or "").strip()
+            if not text:
+                continue
             transcribed_segments.append({
-                "start": float(seg.get("start", 0.0)),
-                "end": float(seg.get("end", 0.0)),
-                "text": seg.get("text", "").strip(),
+                "start": float(seg.start),
+                "end": float(seg.end),
+                "text": text,
                 "speaker": "Unknown"
             })
-            
+
         return transcribed_segments
 
     except Exception as e:

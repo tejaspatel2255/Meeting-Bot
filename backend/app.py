@@ -3,6 +3,7 @@ import sys
 import uuid
 import json
 import time
+import queue
 import base64
 import tempfile
 import threading
@@ -12,7 +13,12 @@ from flask_socketio import SocketIO, emit, join_room, leave_room
 from flask_cors import CORS
 
 from config import Config
-from transcriber import transcribe_chunk, transcribe_file, assign_speakers
+from transcriber import (
+    transcribe_chunk,
+    transcribe_file,
+    assign_speakers,
+    load_models_at_startup,
+)
 from speaker import diarize
 import gemini_client
 import knowledge_base
@@ -20,11 +26,13 @@ from bot import bot_launcher
 import email_sender
 from database import db
 
-# Create Flask app and configure SocketIO
+# Create Flask app and configure SocketIO (threading mode so background threads can emit cleanly)
 app = Flask(__name__)
 app.config.from_object(Config)
 CORS(app, resources={r"/*": {"origins": "*"}})
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="eventlet")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+
+VALID_JOIN_MODES = ("extension", "mic", "bot")
 
 # Create upload folder if it doesn't exist
 os.makedirs(Config.UPLOAD_FOLDER, exist_ok=True)
@@ -35,18 +43,17 @@ class MeetingStateManager:
         self._meetings = {}          # meeting_id → state dict
         self._lock = threading.Lock()
 
-    def create(self, meeting_id: str, industry: str, email: str = None) -> dict:
+    def create(self, meeting_id: str, industry: str, email: str = None, mode: str = "extension") -> dict:
         """Create new isolated state for a meeting"""
         state = {
             "meeting_id": meeting_id,
             "industry": industry,
             "email": email,
+            "mode": mode,
             "active": True,
             "transcript": [],
             "emotions": [],
             "topics": [],
-            "audio_chunks": [],
-            "chunk_count": 0,
             "has_real_speech": False,
             "start_time": time.time(),
             "platform": None,
@@ -101,84 +108,113 @@ class MeetingStateManager:
 # Single global instance
 state_manager = MeetingStateManager()
 
-# Predefined fallback mock data for visual demo when not speaking or on failure
-INDUSTRY_DATA = {
-    "manufacturing": {
-        "dialogue": [
-            {"speaker": "Manager", "text": "Good morning team. Let's review the production delays on Assembly Line 3. The main hydraulic valve is malfunctioning.", "timestamp": "0:05", "emotion": "Neutral"},
-            {"speaker": "Lead Engineer", "text": "Yes, the replacement part is backordered. We are looking at a 48-hour delay unless we source a compatible valve locally.", "timestamp": "0:25", "emotion": "Concerned"},
-            {"speaker": "Manager", "text": "We can't wait 48 hours. Every hour of downtime costs us roughly ten thousand dollars in lost throughput.", "timestamp": "0:45", "emotion": "Urgent"},
-            {"speaker": "Procurement", "text": "I checked Apex Distributors. They have a unit in stock that matches our specs, but it carries a twenty percent markup.", "timestamp": "1:05", "emotion": "Focused"},
-            {"speaker": "Manager", "text": "Pay the premium and arrange an expedited hot-shot delivery. Also, ensure safety tagout protocols are fully followed before installation.", "timestamp": "1:30", "emotion": "Relieved"}
-        ],
-        "topics": ["Line 3 Downtime", "Hydraulic Valve", "Supplier Backlog", "Apex Procurement", "Safety Tagout", "Hourly Loss ($10K)"],
-        "emotions": ["Professional", "Urgent", "Concerned", "Relieved", "Neutral"],
-        "summary": """### Executive Summary
-A critical malfunction of the main hydraulic valve on Assembly Line 3 has halted production. Sourcing the replacement part from the primary supplier would result in a 48-hour delay, costing the plant approximately $240,000. 
+# Per-session transcription queues and worker threads (preserves chunk order without blocking socket handler)
+_session_queues: dict[str, queue.Queue] = {}
+_session_workers: dict[str, threading.Thread] = {}
+_queue_lock = threading.Lock()
 
-### Key Takeaways
-- **Downtime Impact:** Every hour of downtime on Line 3 costs $10,000 in lost throughput.
-- **Sourcing Strategy:** The primary supplier is backordered, requiring local sourcing.
-- **Apex Parts Availability:** Apex Distributors has the part in stock with a 20% markup.
-- **Safety Priority:** Maintenance must adhere to Lockout/Tagout (LOTO) safety protocols.
 
-### Action Items
-- **[Urgent] Procurement**: Purchase the replacement hydraulic valve from Apex Distributors immediately with expedited shipping. (Deadline: Today)
-- **[Safety] Engineering**: Review and update lockout/tagout safety checklists prior to installing the new valve. (Deadline: ASAP)
-- **[Operations] Supervisor**: Reallocate line workers to alternative lines to minimize labor downtime during repairs. (Deadline: End of week)
-"""
-    },
-    "construction": {
-        "dialogue": [
-            {"speaker": "Project Manager", "text": "Welcome to the site alignment. We have a zoning setback issue with the foundation pour on Sector B. The concrete inspector flag is still red.", "timestamp": "0:07", "emotion": "Neutral"},
-            {"speaker": "Subcontractor", "text": "The municipal inspector requested an updated structural plan because of the new soil density readings we submitted last week.", "timestamp": "0:28", "emotion": "Apprehensive"},
-            {"speaker": "Project Manager", "text": "We need this resolved by Thursday. The steel framing crew is scheduled to arrive next Monday, and they won't wait.", "timestamp": "0:48", "emotion": "Urgent"},
-            {"speaker": "Structural Engineer", "text": "I have drafted the revised foundation plans. I will stamp and submit them to the city portal by this afternoon.", "timestamp": "1:10", "emotion": "Focused"},
-            {"speaker": "Project Manager", "text": "Excellent. Make sure you call the inspector directly to expedite the sign-off. We can't let the steel crew sit idle.", "timestamp": "1:32", "emotion": "Determined"}
-        ],
-        "topics": ["Sector B Foundation", "Zoning Permit", "Soil Density Report", "Steel Framing Crew", "Expedited Inspection", "Project Schedule"],
-        "emotions": ["Professional", "Stressed", "Determined", "Focused"],
-        "summary": """### Executive Summary
-The weekly site meeting addressed a zoning and engineering roadblock on Sector B's foundation. A concrete pour inspector flagged the foundation due to updated soil density readings. The project timeline is at risk, as the steel framing crew arrives next Monday.
+def _process_transcribed_line(session_id: str, real_text: str, speaker: str):
+    """Enriches a transcribed line with emotion/jargon/topics, persists it, and emits SocketIO events."""
+    state = state_manager.get(session_id)
+    if not state:
+        return
 
-### Key Takeaways
-- **Inspection Block:** Municipal inspector flagged Sector B concrete pour due to recent soil density changes.
-- **Framing Dependency:** Steel framing crew begins next Monday; concrete must be cured.
-- **Resolution Plan:** Structural drawings are being revised today to satisfy city codes.
-- **Coordination Need:** Direct developer/inspector outreach is required to fast-track approvals.
+    state_manager.update(session_id, "has_real_speech", True)
+    elapsed_sec = int(time.time() - state.get("start_time", time.time()))
+    min_part = elapsed_sec // 60
+    sec_part = elapsed_sec % 60
+    timestamp = f"{min_part}:{sec_part:02d}"
 
-### Action Items
-- **[Urgent] Structural Engineer**: Complete, sign off, and upload the updated structural diagrams to the municipal portal today. (Deadline: 5:00 PM)
-- **[Critical] Project Manager**: Contact the building inspector directly to request an expedited review. (Deadline: Thursday)
-- **[Logistics] Subcontractor**: Keep concrete trucks on standby for Thursday morning. (Deadline: TBD)
-"""
-    },
-    "financial_services": {
-        "dialogue": [
-            {"speaker": "Wealth Advisor", "text": "Thanks for joining. Given the Federal Reserve's latest rate hikes, we need to rebalance your asset allocation to mitigate market volatility.", "timestamp": "0:06", "emotion": "Neutral"},
-            {"speaker": "Client", "text": "I've been feeling nervous looking at the market swings. Should we transition some of our equity holdings into safer yields?", "timestamp": "0:24", "emotion": "Concerned"},
-            {"speaker": "Wealth Advisor", "text": "Yes. Short-term Treasury bills are yielding over five percent risk-free. It's a great harbor while equity valuations stabilize.", "timestamp": "0:45", "emotion": "Focused"},
-            {"speaker": "Client", "text": "That makes sense. Let's do a fifteen percent reallocation from my growth stock index to the high-yield T-bills.", "timestamp": "1:02", "emotion": "Neutral"},
-            {"speaker": "Wealth Advisor", "text": "Sounds like a solid plan. I will draft the authorization documents and send them via DocuSign this afternoon.", "timestamp": "1:22", "emotion": "Satisfied"}
-        ],
-        "topics": ["Fed Rate Hikes", "Portfolio Rebalancing", "Market Volatility", "Treasury Bills (5%+)", "Asset Allocation", "DocuSign Signature"],
-        "emotions": ["Professional", "Calm", "Apprehensive", "Satisfied"],
-        "summary": """### Executive Summary
-The client advisory call focused on portfolio rebalancing in response to persistent Fed interest rate hikes. To combat market volatility, the advisor suggested relocating capital from volatile equity funds into fixed income. The client agreed to a 15% shift to Short-term US Treasury bills.
+    analysis = gemini_client.analyze_line(real_text, speaker, state["industry"])
+    emotion = analysis.get("emotion", "Neutral")
+    insight = analysis.get("insight", "")
+    jargon_terms = analysis.get("jargon_terms", [])
 
-### Key Takeaways
-- **Rate Environment:** Federal Reserve interest rate hikes make fixed-income instruments highly attractive.
-- **Risk Mitigation:** Shifting assets out of growth equities reduces exposure to short-term market swings.
-- **T-Bill Yields:** Short-term US Treasuries currently offer >5% risk-free yield.
-- **Asset Rebalancing:** Agreed to relocate 15% of the total portfolio into fixed-income Treasuries.
-
-### Action Items
-- **[Operational] Wealth Advisor**: Draft the 15% portfolio reallocation forms this morning. (Deadline: ASAP)
-- **[Documentation] Client**: Electronically sign the rebalancing authorization documents via DocuSign upon receipt. (Deadline: End of day)
-- **[Execution] Advisory Team**: Execute the stock liquidation and Treasury purchase immediately upon signature validation. (Deadline: Next trading day)
-"""
+    state_manager.append(session_id, "emotions", emotion)
+    line_data = {
+        "speaker": speaker,
+        "text": real_text,
+        "timestamp": timestamp,
+        "emotion": emotion,
+        "insight": insight,
+        "jargon_terms": jargon_terms,
+        "real_speech": True
     }
-}
+    state_manager.append(session_id, "transcript", line_data)
+
+    socketio.emit("transcript_line", line_data, room=session_id)
+    db.save_transcript_line(session_id, line_data)
+    socketio.emit("live_transcript", {"speaker": speaker, "text": real_text, "timestamp": timestamp}, room=session_id)
+
+    updated_state = state_manager.get(session_id)
+    if not updated_state:
+        return
+
+    chart_emotions = get_emotions_chart_data(updated_state["emotions"])
+    socketio.emit("live_emotions", chart_emotions, room=session_id)
+
+    if len(updated_state["transcript"]) % 10 == 0:
+        transcript_so_far = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
+        raw_topics = gemini_client.extract_topics(transcript_so_far)
+        state_manager.update(session_id, "topics", raw_topics)
+
+        socketio.emit("topics_update", raw_topics, room=session_id)
+        formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)]
+        socketio.emit("live_topics", formatted_topics, room=session_id)
+
+
+def _session_audio_worker(session_id: str, audio_queue: queue.Queue):
+    """Worker thread that processes complete audio blobs sequentially for a single session."""
+    while True:
+        item = audio_queue.get()
+        try:
+            if item is None:
+                break
+            audio_bytes, speaker = item
+            state = state_manager.get(session_id)
+            if not state:
+                continue
+            real_text = transcribe_chunk(audio_bytes)
+            if not real_text:
+                continue
+            _process_transcribed_line(session_id, real_text, speaker)
+        except Exception as e:
+            print(f"[Worker][{session_id}] Error processing audio chunk: {e}", file=sys.stderr, flush=True)
+        finally:
+            audio_queue.task_done()
+
+
+def enqueue_audio_chunk(session_id: str, audio_bytes: bytes, speaker: str) -> int:
+    """Enqueues an audio blob for a session, starting its worker thread if needed, and returns queue size."""
+    with _queue_lock:
+        audio_queue = _session_queues.get(session_id)
+        if audio_queue is None:
+            audio_queue = queue.Queue()
+            _session_queues[session_id] = audio_queue
+            worker = threading.Thread(
+                target=_session_audio_worker,
+                args=(session_id, audio_queue),
+                daemon=True,
+                name=f"audio-worker-{session_id}",
+            )
+            _session_workers[session_id] = worker
+            worker.start()
+
+    audio_queue.put((audio_bytes, speaker))
+    return audio_queue.qsize()
+
+
+def stop_session_worker(session_id: str, timeout: float = 15.0):
+    """Signals the session audio worker to finish queued items and exit."""
+    with _queue_lock:
+        audio_queue = _session_queues.pop(session_id, None)
+        worker = _session_workers.pop(session_id, None)
+
+    if audio_queue is not None:
+        audio_queue.put(None)
+    if worker is not None and worker.is_alive():
+        worker.join(timeout=timeout)
 
 # Helper: aggregates a list of emotion strings into a percentage dict for the frontend chart
 def get_emotions_chart_data(emotions_list):
@@ -226,22 +262,34 @@ def process_uploaded_file(file_path, industry, meeting_id):
         
         segments = []
         for seg in aligned_segments:
+            text = (seg.get("text") or "").strip()
+            if not text:
+                continue
             start_sec = int(seg.get("start", 0.0))
             min_part = start_sec // 60
             sec_part = start_sec % 60
             timestamp = f"{min_part}:{sec_part:02d}"
             segments.append({
                 "speaker": seg.get("speaker", "Unknown"),
-                "text": seg.get("text", "").strip(),
+                "text": text,
                 "timestamp": timestamp
             })
-            
-        # Fallback to mock dialogue if no segments were parsed
+
+        # Honest empty report if no speech was detected
         if not segments:
-            print("[Thread] No segments transcribed from file. Using industry mock dialogue.", flush=True)
-            normalized_ind = industry.lower().replace(" ", "_")
-            mock_data = INDUSTRY_DATA.get(normalized_ind, INDUSTRY_DATA["manufacturing"])
-            segments = mock_data["dialogue"]
+            print(f"[Thread] No speech detected in uploaded file for room {meeting_id}.", flush=True)
+            state_manager.end(meeting_id)
+            db.end_meeting(meeting_id)
+            socketio.emit("final_report", {
+                "status": "no_speech",
+                "message": "No speech detected",
+                "industry": industry,
+                "transcript": [],
+                "topics": [],
+                "emotions": {},
+                "summary": ""
+            }, room=meeting_id)
+            return
 
         # 2. For each segment: runs analyze_line + scan_for_jargon
         for idx, seg in enumerate(segments):
@@ -355,9 +403,9 @@ def health_status():
     return jsonify({
         "status": "online",
         "service": "VibeNote AI Backend Pipeline",
-        "engine": "Flask + Flask-SocketIO (eventlet)",
+        "engine": "Flask + Flask-SocketIO (threading)",
         "models_loaded": {
-            "whisper": "Dynamic (lazy-loaded on CPU)",
+            "whisper": f"faster-whisper (live={Config.WHISPER_LIVE_MODEL}, upload={Config.WHISPER_UPLOAD_MODEL}, device=cpu, compute_type=int8)",
             "gemini": gemini_client.get_gemini_configured(),
             "groq": gemini_client.get_groq_client() is not None
         }
@@ -380,48 +428,61 @@ def monitor_and_send_joined_notification(to_email, platform, meeting_id):
 def api_join():
     """
     POST /api/join
-    Receives {url, industry, email}
-    Detects platform from URL, resets meeting state, and returns session detail.
+    Receives {url, industry, email, mode}
+    Validates mode ('extension', 'mic', or 'bot'), launches bot only for 'bot', and returns session detail.
     """
     data = request.get_json() or {}
+    mode = data.get('mode')
+    if isinstance(mode, str):
+        mode = mode.strip().lower()
+    if mode not in VALID_JOIN_MODES:
+        return jsonify({
+            "status": "error",
+            "message": f"Invalid mode '{mode}'. Must be one of: {', '.join(VALID_JOIN_MODES)}."
+        }), 400
+
     url = data.get('url', 'http://localhost')
     industry = data.get('industry', 'Manufacturing').lower()
     email = data.get('email')
-    
-    # 1. Detect platform from URL
-    url_lower = url.lower()
-    if "meet.google" in url_lower or "google.com" in url_lower:
-        platform = "Google Meet"
-    elif "zoom.us" in url_lower or "zoom" in url_lower:
-        platform = "Zoom"
-    elif "teams.live" in url_lower or "teams.microsoft" in url_lower or "teams" in url_lower:
-        platform = "Microsoft Teams"
+
+    # 1. Determine platform based on mode/URL
+    if mode == "mic":
+        platform = "Microphone"
     else:
-        platform = "Web Browser"
-        
+        url_lower = url.lower()
+        if "meet.google" in url_lower or "google.com" in url_lower:
+            platform = "Google Meet"
+        elif "zoom.us" in url_lower or "zoom" in url_lower:
+            platform = "Zoom"
+        elif "teams.live" in url_lower or "teams.microsoft" in url_lower or "teams" in url_lower:
+            platform = "Microsoft Teams"
+        else:
+            platform = "Chrome Extension" if mode == "extension" else "Web Browser"
+
     meeting_id = f"sess_{uuid.uuid4().hex[:8]}"
-    state = state_manager.create(meeting_id, industry, email)
+    state_manager.create(meeting_id, industry, email, mode=mode)
     state_manager.update(meeting_id, "platform", platform)
-    
-    print(f"Session Joined: {meeting_id} | Platform: {platform} | Industry: {industry}", flush=True)
-    
-    # Launch the headless meeting bot in the background
-    bot_platform = bot_launcher.launch_bot(url, meeting_id, industry, socketio)
-    if bot_platform:
-        platform = bot_platform
-        state_manager.update(meeting_id, "platform", platform)
-        
-    if email:
-        t = threading.Thread(target=monitor_and_send_joined_notification, args=(email, platform, meeting_id))
-        t.daemon = True
-        t.start()
-        
+
+    print(f"Session Joined: {meeting_id} | Mode: {mode} | Platform: {platform} | Industry: {industry}", flush=True)
+
+    # Launch the headless meeting bot ONLY when mode == "bot"
+    if mode == "bot":
+        bot_platform = bot_launcher.launch_bot(url, meeting_id, industry, socketio)
+        if bot_platform:
+            platform = bot_platform
+            state_manager.update(meeting_id, "platform", platform)
+
+        if email:
+            t = threading.Thread(target=monitor_and_send_joined_notification, args=(email, platform, meeting_id))
+            t.daemon = True
+            t.start()
+
     db.save_meeting(meeting_id, platform, industry, email)
-    # Returns {status: "ready", meeting_id, platform} (with backward compatibility key session_id)
     return jsonify({
         "status": "ready",
         "meeting_id": meeting_id,
         "platform": platform,
+        "mode": mode,
         "session_id": meeting_id  # for frontend app.js
     })
 
@@ -476,74 +537,69 @@ def api_upload():
 def api_end():
     """
     POST /api/end
-    Sets active=False, builds full transcript, runs generate_summary, returns compiled report.
+    Drains queued live audio, sets active=False, builds full transcript, runs generate_summary if speech exists.
     """
     data = request.get_json() or {}
     session_id = data.get('session_id') or data.get('meeting_id')
-    
+
     if not session_id:
         return jsonify({"status": "error", "message": "Invalid session ID"}), 400
-        
+
     state = state_manager.get(session_id)
     if not state:
         return jsonify({"status": "error", "message": "Session not found"}), 404
-        
-    # Set active=False
+
+    # Set active=False so no new chunks are accepted, then drain already-queued chunks
     state_manager.end(session_id)
+    stop_session_worker(session_id)
+
+    # Stop the headless meeting bot if one was launched
+    if state.get("mode") == "bot":
+        bot_launcher.stop_bot(session_id)
+
+    state = state_manager.get(session_id)
     industry = state["industry"]
-    
-    # Stop the headless meeting bot
-    bot_launcher.stop_bot(session_id)
-    
-    # If transcript is completely empty, default to mock data so the dashboard doesn't display blank
+
+    # Honest empty report if no speech was detected — no LLM call, no fake summary, no email
     if not state["transcript"]:
-        normalized_ind = industry.lower().replace(" ", "_")
-        mock_data = INDUSTRY_DATA.get(normalized_ind, INDUSTRY_DATA["manufacturing"])
-        
-        # Populate state from mock data
-        state_manager.update(session_id, "transcript", mock_data["dialogue"])
-        state_manager.update(session_id, "topics", mock_data["topics"])
-        state_manager.update(session_id, "emotions", mock_data["emotions"])
-        summary_md = mock_data["summary"]
-        
-        summary_res = {
-            "summary": "This is a demonstration summary of the meeting based on simulated vertical data.",
-            "overall_sentiment": "Neutral",
-            "key_topics": mock_data["topics"],
-            "decisions": ["Proceeded with the demo setup and confirmed pipeline functionality."],
-            "action_items": [
-                {"owner": "Demo User", "task": "Review VibeNote functionality", "deadline": "Immediate"}
-            ],
-            "emotional_insights": ["The session was calm, professional and neutral."]
-        }
-        # Save mock transcript lines to DB
-        for line in mock_data["dialogue"]:
-            db.save_transcript_line(session_id, line)
-    else:
-        # Build full transcript string
-        full_text = " ".join([f"{item['speaker']}: {item['text']}" for item in state["transcript"]])
-        
-        # Aggregate emotions to a list
-        emotions_count = {}
-        for emo in state["emotions"]:
-            emotions_count[emo] = emotions_count.get(emo, 0) + 1
-        emotions_list = [{"emotion": k, "count": v} for k, v in emotions_count.items()]
-        
-        # Run generate_summary
-        summary_res = gemini_client.generate_summary(full_text, emotions_list, industry)
-        summary_md = format_summary_markdown(summary_res)
-        
-        # Run extract_topics if topics list is empty
-        if not state["topics"]:
-            raw_topics = gemini_client.extract_topics(full_text)
-            state_manager.update(session_id, "topics", raw_topics)
+        db.end_meeting(session_id)
+        print(f"Session {session_id} ended with no speech detected.", flush=True)
+        return jsonify({
+            "status": "no_speech",
+            "message": "No speech detected",
+            "session_id": session_id,
+            "meeting_id": session_id,
+            "industry": industry,
+            "transcript": [],
+            "topics": [],
+            "emotions": {},
+            "summary": ""
+        })
+
+    # Build full transcript string
+    full_text = " ".join([f"{item['speaker']}: {item['text']}" for item in state["transcript"]])
+
+    # Aggregate emotions to a list
+    emotions_count = {}
+    for emo in state["emotions"]:
+        emotions_count[emo] = emotions_count.get(emo, 0) + 1
+    emotions_list = [{"emotion": k, "count": v} for k, v in emotions_count.items()]
+
+    # Run generate_summary
+    summary_res = gemini_client.generate_summary(full_text, emotions_list, industry)
+    summary_md = format_summary_markdown(summary_res)
+
+    # Run extract_topics if topics list is empty
+    if not state["topics"]:
+        raw_topics = gemini_client.extract_topics(full_text)
+        state_manager.update(session_id, "topics", raw_topics)
 
     # Save summary to DB
     db.save_summary(session_id, summary_res)
     updated_state = state_manager.get(session_id)
     chart_emotions = get_emotions_chart_data(updated_state["emotions"])
     formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(updated_state["topics"])]
-    
+
     # Send email summary in background if email is configured
     email_to = updated_state.get("email")
     if email_to:
@@ -564,7 +620,7 @@ def api_end():
         "emotions": chart_emotions,
         "summary": summary_md
     }
-    
+
     print(f"Session {session_id} finalized and ended.", flush=True)
     return jsonify(final_report)
 
@@ -647,159 +703,49 @@ def handle_join_session(data):
 def handle_audio_chunk(data):
     """
     WebSocket event "audio_chunk"
-    Receives {audio: base64, speaker: str, meeting_id: str}
-    Decodes audio, runs transcribe_chunk, analyze_line, scan_for_jargon, extract_topics, and emits updates.
+    Receives {audio/chunk: base64 complete WebM/WAV clip, speaker: str, session_id/meeting_id: str}.
+    Enqueues the clip for per-session sequential transcription so the socket handler never blocks.
     """
     if not isinstance(data, dict):
         return
-        
+
     session_id = data.get('session_id') or data.get('meeting_id')
     audio_base64 = data.get('audio') or data.get('chunk')
     speaker = data.get('speaker') or "Speaker"
-    
+
     if not session_id or not audio_base64:
         return
-        
+
     state = state_manager.get(session_id)
     if not state or not state["active"]:
         return
-        
-    # Decodes audio
+
     try:
         audio_bytes = base64.b64decode(audio_base64)
     except Exception as de:
         print(f"Failed to decode base64 chunk: {de}", file=sys.stderr, flush=True)
         return
-        
-    # Store chunk in state buffer
-    state_manager.append(session_id, "audio_chunks", audio_bytes)
-    
-    # Reload state to get updated count
-    state = state_manager.get(session_id)
-    new_chunk_count = len(state["audio_chunks"])
-    state_manager.update(session_id, "chunk_count", new_chunk_count)
-    
-    real_text = ""
-    # Transcribe sliding windows of 5 seconds to provide accurate context to Whisper
-    if new_chunk_count >= 5 and new_chunk_count % 5 == 0:
-        try:
-            recent_audio = b"".join(state["audio_chunks"][-5:])
-            real_text = transcribe_chunk(recent_audio)
-            if real_text is None:
-                return   # VAD detected silence — skip entirely, no Gemini call
-        except Exception as te:
-            print(f"Real-time transcribe_chunk failed: {te}", file=sys.stderr, flush=True)
-            
-    if real_text:
-        state_manager.update(session_id, "has_real_speech", True)
-        elapsed_sec = int(time.time() - state.get("start_time", time.time()))
-        min_part = elapsed_sec // 60
-        sec_part = elapsed_sec % 60
-        timestamp = f"{min_part}:{sec_part:02d}"
-        
-        # 1. Run analyze_line + scan_for_jargon
-        analysis = gemini_client.analyze_line(real_text, speaker, state["industry"])
-        emotion = analysis.get("emotion", "Neutral")
-        insight = analysis.get("insight", "")
-        jargon_terms = analysis.get("jargon_terms", [])
-        
-        # Update meeting state
-        state_manager.append(session_id, "emotions", emotion)
-        line_data = {
-            "speaker": speaker,
-            "text": real_text,
-            "timestamp": timestamp,
-            "emotion": emotion,
-            "insight": insight,
-            "jargon_terms": jargon_terms,
-            "real_speech": True
-        }
-        state_manager.append(session_id, "transcript", line_data)
-        
-        # 2. Emits "transcript_line" event with full enriched line
-        emit("transcript_line", line_data, room=session_id)
-        # Save to DB
-        db.save_transcript_line(session_id, line_data)
-        # Compatible event for frontend
-        emit("live_transcript", {"speaker": speaker, "text": real_text, "timestamp": timestamp}, room=session_id)
-        
-        # Fetch fresh updated state
-        updated_state = state_manager.get(session_id)
-        chart_emotions = get_emotions_chart_data(updated_state["emotions"])
-        emit("live_emotions", chart_emotions, room=session_id)
-        
-        # 3. Every 10 lines runs extract_topics
-        if len(updated_state["transcript"]) % 10 == 0:
-            transcript_so_far = " ".join([f"{l['speaker']}: {l['text']}" for l in updated_state["transcript"]])
-            raw_topics = gemini_client.extract_topics(transcript_so_far)
-            state_manager.update(session_id, "topics", raw_topics)
-            
-            # Emits "topics_update" and "live_topics"
-            emit("topics_update", raw_topics, room=session_id)
-            formatted_topics = [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)]
-            emit("live_topics", formatted_topics, room=session_id)
-            
-    else:
-        # Fallback to visual mock demo stream if no speech is detected (keeps UI alive and interactive)
-        if new_chunk_count % 8 == 0 and not state.get("has_real_speech", False):
-            normalized_ind = state["industry"].lower().replace(" ", "_")
-            mock_data = INDUSTRY_DATA.get(normalized_ind, INDUSTRY_DATA["manufacturing"])
-            
-            # Dialogue rotation index
-            dialogue_idx = (new_chunk_count // 8 - 1) % len(mock_data["dialogue"])
-            current_line = mock_data["dialogue"][dialogue_idx]
-            
-            elapsed_sec = int(time.time() - state["start_time"])
-            min_part = elapsed_sec // 60
-            sec_part = elapsed_sec % 60
-            timestamp = f"{min_part}:{sec_part:02d}"
-            
-            # Run local jargon scanner to showcase knowledge base capability
-            jargon_matches = knowledge_base.scan_for_jargon(current_line["text"], state["industry"])
-            formatted_jargon = [{"term": j["term"], "plain_english": f"{j['full_form']}: {j['plain_english']}"} for j in jargon_matches]
-            
-            # Mock analyze line
-            emotion = mock_data["emotions"][dialogue_idx % len(mock_data["emotions"])]
-            state_manager.append(session_id, "emotions", emotion)
-            
-            line_data = {
-                "speaker": current_line["speaker"],
-                "text": current_line["text"],
-                "timestamp": timestamp,
-                "emotion": emotion,
-                "insight": f"Important discussion regarding {state['industry']} operations.",
-                "jargon_terms": formatted_jargon,
-                "real_speech": False
-            }
-            state_manager.append(session_id, "transcript", line_data)
-            
-            emit("transcript_line", line_data, room=session_id)
-            # Save to DB
-            db.save_transcript_line(session_id, line_data)
-            emit("live_transcript", {"speaker": current_line["speaker"], "text": current_line["text"], "timestamp": timestamp}, room=session_id)
-            
-            # Fetch fresh updated state
-            updated_state = state_manager.get(session_id)
-            chart_emotions = get_emotions_chart_data(updated_state["emotions"])
-            emit("live_emotions", chart_emotions, room=session_id)
-            
-            # Periodic mock topic updates
-            import random
-            noisy_topics = []
-            for top in mock_data["topics"][:dialogue_idx + 2]:
-                noise = random.randint(-5, 5)
-                noisy_topics.append({
-                    "text": top,
-                    "value": max(10, min(100, 75 + noise))
-                })
-            
-            state_manager.update(session_id, "topics", [nt["text"] for nt in noisy_topics])
-            emit("topics_update", [nt["text"] for nt in noisy_topics], room=session_id)
-            emit("live_topics", noisy_topics, room=session_id)
+
+    if not audio_bytes:
+        return
+
+    qsize = enqueue_audio_chunk(session_id, audio_bytes, speaker)
+    if qsize > Config.QUEUE_BEHIND_THRESHOLD:
+        print(f"[Queue Warning][{session_id}] Processing is behind (queue size: {qsize}).", flush=True)
+        emit(
+            "processing_warning",
+            {
+                "status": "behind",
+                "message": f"Processing is behind ({qsize} audio clips queued).",
+                "queue_size": qsize,
+            },
+            room=session_id,
+        )
 
 
 if __name__ == '__main__':
     port = Config.PORT
     debug = Config.DEBUG
+    load_models_at_startup()
     print(f"Starting VibeNote Backend Server on port {port}...", flush=True)
-    socketio.run(app, host='0.0.0.0', port=port, debug=debug)
+    socketio.run(app, host='0.0.0.0', port=port, debug=debug, allow_unsafe_werkzeug=True)

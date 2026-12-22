@@ -18,6 +18,7 @@ else:
 
 from config import Config
 from app import app, socketio
+from transcriber import load_models_at_startup
 import gemini_client
 import knowledge_base
 
@@ -68,5 +69,7 @@ if __name__ == "__main__":
             print(f"Warning: Failed to auto-start Xvfb on boot: {e}", flush=True)
 
     run_checklist()
-    print("Starting Flask-SocketIO application...")
-    socketio.run(app, host='0.0.0.0', port=Config.PORT, debug=Config.DEBUG)
+    print("Preloading CPU speech models...")
+    load_models_at_startup()
+    print("Starting Flask-SocketIO application (threading)...")
+    socketio.run(app, host='0.0.0.0', port=Config.PORT, debug=Config.DEBUG, allow_unsafe_werkzeug=True)

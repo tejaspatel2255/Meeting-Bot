@@ -108,6 +108,14 @@ class Database:
                     WHERE meeting_id=?
                 """, (datetime.utcnow().isoformat(), meeting_id))
 
+    def end_meeting(self, meeting_id: str):
+        with self._lock:
+            with self._get_conn() as conn:
+                conn.execute("""
+                    UPDATE meetings SET status='ended', ended_at=?
+                    WHERE meeting_id=?
+                """, (datetime.utcnow().isoformat(), meeting_id))
+
     def get_meeting(self, meeting_id: str) -> dict | None:
         with self._get_conn() as conn:
             row = conn.execute(

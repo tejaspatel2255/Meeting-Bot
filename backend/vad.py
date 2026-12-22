@@ -1,19 +1,22 @@
+import threading
 import torch
 import numpy as np
 import sys
 
 # Load silero-vad model once at module level (CPU)
-# Use torch.hub to load — no pip install needed beyond torch
+# Prefer ONNX runtime on CPU (works cleanly on PyTorch 2.16+ where torch.jit.load is unavailable)
 model = None
+_vad_lock = threading.Lock()
 try:
     model, utils = torch.hub.load(
         repo_or_dir='snakers4/silero-vad',
         model='silero_vad',
         force_reload=False,
-        trust_repo=True
+        trust_repo=True,
+        onnx=True,
     )
     (get_speech_timestamps, _, read_audio, *_) = utils
-    print("Silero VAD model loaded successfully.", flush=True)
+    print("Silero VAD model loaded successfully (ONNX CPU).", flush=True)
 except Exception as e:
     print(f"Warning: Failed to load Silero VAD from torch.hub: {e}. Falling back to default pass-through VAD.", file=sys.stderr, flush=True)
 
@@ -40,13 +43,14 @@ def contains_speech(audio) -> bool:
         
     try:
         audio_tensor = torch.from_numpy(audio_np)
-        # Use get_speech_timestamps helper to handle arbitrary length audio
-        timestamps = get_speech_timestamps(
-            audio_tensor,
-            model,
-            sampling_rate=SAMPLE_RATE,
-            threshold=VAD_THRESHOLD
-        )
+        with _vad_lock:
+            # Use get_speech_timestamps helper to handle arbitrary length audio
+            timestamps = get_speech_timestamps(
+                audio_tensor,
+                model,
+                sampling_rate=SAMPLE_RATE,
+                threshold=VAD_THRESHOLD
+            )
         return len(timestamps) > 0
     except Exception as e:
         print(f"Error running VAD inference: {e}. Falling back to True.", file=sys.stderr, flush=True)

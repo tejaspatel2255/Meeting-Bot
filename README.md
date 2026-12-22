@@ -104,6 +104,12 @@ SMTP_PASSWORD=your_app_password_here
 # Bot configuration
 DISPLAY=:99
 BOT_NAME=VibeNote Bot
+
+# CPU-only Speech Transcription (faster-whisper int8)
+WHISPER_LIVE_MODEL=tiny
+WHISPER_UPLOAD_MODEL=base
+WHISPER_CPU_THREADS=4
+QUEUE_BEHIND_THRESHOLD=2
 ```
 > [!IMPORTANT]
 > The Hugging Face Token (`HF_TOKEN`) is required to authorize the Pyannote speaker diarization models. Make sure you accept the repository terms at [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1).
@@ -126,17 +132,21 @@ Docker comes pre-configured with Xvfb (Virtual Framebuffer) and Pulseaudio requi
 
 ### Option B: Local Setup (Windows / macOS)
 
-1.  **Install Python dependencies**:
+1.  **Install Python dependencies (CPU-only PyTorch first)**:
     ```bash
     cd backend
-    python -m venv venv
+    python -m venv .venv
     
     # Activate environment
     # On Windows:
-    .\venv\Scripts\activate
+    .\.venv\Scripts\activate
     # On macOS/Linux:
-    source venv/bin/activate
+    source .venv/bin/activate
     
+    # Step 1: Install CPU-only PyTorch & torchaudio first
+    pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+    
+    # Step 2: Install remaining packages without replacing CPU PyTorch
     pip install -r requirements.txt
     playwright install chromium
     ```

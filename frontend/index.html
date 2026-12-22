@@ -604,6 +604,12 @@
                     <option value="financial services">Financial Services</option>
                 </select>
 
+                <select id="modeSelect" title="Capture Mode">
+                    <option value="extension">Chrome Extension</option>
+                    <option value="mic">Microphone</option>
+                    <option value="bot">Meeting Bot</option>
+                </select>
+
                 <button class="btn btn-primary" id="startLiveBtn"><i class="fa-solid fa-microphone"></i> Start Live Session</button>
                 <button class="btn btn-secondary" id="uploadBtn"><i class="fa-solid fa-cloud-arrow-up"></i> Upload Recording</button>
                 <button class="btn btn-danger" id="endBtn" style="display: none;"><i class="fa-solid fa-circle-stop"></i> End Meeting</button>
@@ -791,6 +797,10 @@
         let speakerData = {}; // Maps speaker name -> array of emotion scores
         let timestamps = []; // Timeline x-axis labels
         let linesCount = 0;
+        let micStream = null;
+        let micRecorder = null;
+        let micCycleTimer = null;
+        let isMicCapturing = false;
 
         // Tab and History Elements
         const tabLiveBtn = document.getElementById('tabLiveBtn');
@@ -849,11 +859,95 @@
             progressContainer.style.display = 'none';
         });
 
+        // Queue Backpressure Warning
+        socket.on('processing_warning', (data) => {
+            console.warn("Processing warning:", data);
+            showWarningBanner(data.message || "Audio processing is behind.");
+        });
+
+        function showWarningBanner(message) {
+            let banner = document.getElementById('processingWarningBanner');
+            if (!banner) {
+                banner = document.createElement('div');
+                banner.id = 'processingWarningBanner';
+                banner.style.cssText = 'position:fixed;top:16px;right:16px;z-index:9999;background:rgba(245,158,11,0.18);border:1px solid #f59e0b;color:#fde68a;padding:10px 14px;border-radius:8px;font-size:13px;font-weight:600;backdrop-filter:blur(8px);';
+                document.body.appendChild(banner);
+            }
+            banner.textContent = message;
+            banner.style.display = 'block';
+            clearTimeout(banner._hideTimer);
+            banner._hideTimer = setTimeout(() => {
+                banner.style.display = 'none';
+            }, 6000);
+        }
+
+        function startMicCaptureCycle() {
+            if (!isMicCapturing || !micStream || !currentSessionId) return;
+            const recorder = new MediaRecorder(micStream, { mimeType: 'audio/webm' });
+            const chunks = [];
+            micRecorder = recorder;
+
+            recorder.ondataavailable = (event) => {
+                if (event.data && event.data.size > 0) {
+                    chunks.push(event.data);
+                }
+            };
+
+            recorder.onstop = () => {
+                if (chunks.length > 0 && currentSessionId && socket.connected) {
+                    const blob = new Blob(chunks, { type: 'audio/webm' });
+                    if (blob.size > 0) {
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                            const base64Audio = (reader.result || '').split(',')[1];
+                            if (base64Audio && currentSessionId) {
+                                socket.emit('audio_chunk', {
+                                    session_id: currentSessionId,
+                                    chunk: base64Audio,
+                                    speaker: 'You'
+                                });
+                            }
+                        };
+                        reader.readAsDataURL(blob);
+                    }
+                }
+                if (!isMicCapturing && micStream) {
+                    micStream.getTracks().forEach(t => t.stop());
+                    micStream = null;
+                }
+            };
+
+            recorder.start();
+            micCycleTimer = setTimeout(() => {
+                if (recorder.state !== 'inactive') {
+                    recorder.stop();
+                }
+                if (isMicCapturing) {
+                    startMicCaptureCycle();
+                }
+            }, 5000);
+        }
+
+        function stopMicCapture() {
+            isMicCapturing = false;
+            if (micCycleTimer) {
+                clearTimeout(micCycleTimer);
+                micCycleTimer = null;
+            }
+            if (micRecorder && micRecorder.state !== 'inactive') {
+                micRecorder.stop();
+            } else if (micStream) {
+                micStream.getTracks().forEach(t => t.stop());
+                micStream = null;
+            }
+        }
+
         // Button Click Handlers
 
-        // Start Live Capture Modal Instruction
+        // Start Live Capture (extension, mic, or bot mode)
         startLiveBtn.addEventListener('click', async () => {
             const industry = document.getElementById('industrySelect').value;
+            const mode = document.getElementById('modeSelect').value;
             const meetingUrl = document.getElementById('meetingUrl').value || window.location.href;
             const reportEmail = document.getElementById('reportEmail').value || null;
             
@@ -862,16 +956,21 @@
                 const res = await fetch('http://localhost:5000/api/join', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url: meetingUrl, industry: industry, email: reportEmail })
+                    body: JSON.stringify({ url: meetingUrl, industry: industry, email: reportEmail, mode: mode })
                 });
                 const data = await res.json();
+                if (!res.ok || data.status === 'error') {
+                    alert(data.message || 'Failed to start session');
+                    return;
+                }
                 
                 if (data.meeting_id) {
                     currentSessionId = data.meeting_id;
                     socket.emit('join_room', { meeting_id: currentSessionId });
                     socket.emit('join_session', { session_id: currentSessionId });
-                    console.log("Session Joined:", currentSessionId);
+                    console.log("Session Joined:", currentSessionId, "mode:", mode);
                     
+                    resetDashboard();
                     isLiveActive = true;
                     statusDot.className = 'status-dot active';
                     statusText.textContent = `Live (${data.platform})`;
@@ -880,11 +979,24 @@
                     uploadBtn.style.display = 'none';
                     endBtn.style.display = 'inline-flex';
                     
-                    // Show modal instruction
-                    document.getElementById('instructionModal').classList.add('active');
+                    if (mode === 'mic') {
+                        try {
+                            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                            isMicCapturing = true;
+                            startMicCaptureCycle();
+                        } catch (micErr) {
+                            console.error("Microphone access denied:", micErr);
+                            alert("Microphone permission is required for Microphone mode.");
+                            endBtn.click();
+                        }
+                    } else if (mode === 'extension') {
+                        // Show modal instruction for Chrome extension
+                        document.getElementById('instructionModal').classList.add('active');
+                    }
                 }
             } catch (err) {
                 console.error("Failed to start session on backend:", err);
+                alert("Failed to connect to backend server.");
             }
         });
 
@@ -897,6 +1009,7 @@
         endBtn.addEventListener('click', async () => {
             if (!currentSessionId) return;
             
+            stopMicCapture();
             endBtn.disabled = true;
             endBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Finalizing...`;
             
@@ -1186,19 +1299,35 @@
             // Show report card container
             reportPanel.style.display = 'block';
 
-            // Clean up summary markdown block and inject
-            const parsedSummary = parseMarkdown(data.summary);
+            const summaryText = data.summary || '';
             const summaryDiv = document.getElementById('reportSummary');
+            const decisionsDiv = document.getElementById('reportDecisions');
+            const tbody = document.getElementById('actionsTableBody');
+
+            if (data.status === 'no_speech' || (!summaryText && (!data.transcript || data.transcript.length === 0))) {
+                const msg = data.message || 'No speech detected.';
+                summaryDiv.innerHTML = `<h3>Executive Summary</h3><p style="color: var(--text-muted);">${msg}</p>`;
+                decisionsDiv.innerHTML = `<h3>Decisions Recorded</h3><p style="color: var(--text-muted);">No decisions recorded.</p>`;
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="3" style="text-align: center; color: var(--text-muted);">No action items recorded.</td>
+                    </tr>
+                `;
+                reportPanel.scrollIntoView({ behavior: 'smooth' });
+                return;
+            }
+
+            // Clean up summary markdown block and inject
+            const parsedSummary = parseMarkdown(summaryText);
             summaryDiv.innerHTML = `<h3>Executive Summary</h3><div style="font-size: 13.5px;">${parsedSummary}</div>`;
 
             // Extract decisions block
-            const decisionsDiv = document.getElementById('reportDecisions');
             decisionsDiv.innerHTML = `<h3>Decisions Recorded</h3><ul id="decisionsList"></ul>`;
             const decisionsList = document.getElementById('decisionsList');
 
             // Collect decisions parsed from markdown lines
             let decisionsFound = false;
-            data.summary.split('\n').forEach(line => {
+            summaryText.split('\n').forEach(line => {
                 if (line.includes('Decisions') || line.includes('### Decisions')) return;
                 if (line.trim().startsWith('- ') && !line.includes('**') && !line.includes('Deadline')) {
                     const li = document.createElement('li');
@@ -1213,12 +1342,11 @@
             }
 
             // Populate Action Items Table
-            const tbody = document.getElementById('actionsTableBody');
             tbody.innerHTML = '';
 
             let actionsFound = false;
             // Parse actions from markdown summary blocks (identifiable by having **Owner**: Task syntax)
-            data.summary.split('\n').forEach(line => {
+            summaryText.split('\n').forEach(line => {
                 if (line.trim().startsWith('- ') && line.includes('**') && line.includes('Deadline:')) {
                     // Match action format: - **Owner**: Task (Deadline: date)
                     const ownerMatch = line.match(/\*\*(.*?)\*\*/);

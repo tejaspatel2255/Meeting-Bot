@@ -13,6 +13,8 @@ try {
 let isRecording = false;
 let mediaRecorder = null;
 let audioStream = null;
+let micCycleTimer = null;
+let isMicCapturing = false;
 let activeSessionId = null;
 let emotionChart = null;
 
@@ -84,6 +86,14 @@ function setupSocketListeners() {
     // Bot Notification Events (Lobby Timeout, Admitted, Blocked, Abandoned)
     socket.on('bot_notification', (data) => {
         showToastNotification(data);
+    });
+
+    // Queue Backpressure Warning
+    socket.on('processing_warning', (data) => {
+        showToastNotification({
+            type: 'lobby_timeout',
+            message: data.message || 'Audio processing is behind.'
+        });
     });
 }
 
@@ -247,11 +257,11 @@ async function startLiveAudioStream() {
         const response = await fetch(`${BACKEND_URL}/api/join`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: meetingUrl, industry: industry })
+            body: JSON.stringify({ url: meetingUrl, industry: industry, mode: 'mic' })
         });
         const data = await response.json();
         
-        if (data.status !== 'success' && data.status !== 'ready') {
+        if (!response.ok || (data.status !== 'success' && data.status !== 'ready')) {
             throw new Error(data.message || 'Failed to initialize session');
         }
         
@@ -266,25 +276,55 @@ async function startLiveAudioStream() {
 
         // Step 2: Request microphone
         audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        
-        // Start MediaRecorder (send audio chunks every 1 second)
-        mediaRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
-        mediaRecorder.ondataavailable = (event) => {
-            if (event.data && event.data.size > 0 && socket && socket.connected) {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    // Extract base64 representation of audio chunk
-                    const base64Audio = reader.result.split(',')[1];
-                    socket.emit('audio_chunk', {
-                        session_id: activeSessionId,
-                        chunk: base64Audio
-                    });
-                };
-                reader.readAsDataURL(event.data);
-            }
-        };
+        isMicCapturing = true;
 
-        mediaRecorder.start(1000); // 1000ms chunk sizes
+        function startAppMicCycle() {
+            if (!isMicCapturing || !audioStream) return;
+            const recorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
+            const chunks = [];
+            mediaRecorder = recorder;
+
+            recorder.ondataavailable = (event) => {
+                if (event.data && event.data.size > 0) {
+                    chunks.push(event.data);
+                }
+            };
+
+            recorder.onstop = () => {
+                if (chunks.length > 0 && socket && socket.connected && activeSessionId) {
+                    const blob = new Blob(chunks, { type: 'audio/webm' });
+                    if (blob.size > 0) {
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                            const base64Audio = (reader.result || '').split(',')[1];
+                            if (base64Audio && activeSessionId) {
+                                socket.emit('audio_chunk', {
+                                    session_id: activeSessionId,
+                                    chunk: base64Audio
+                                });
+                            }
+                        };
+                        reader.readAsDataURL(blob);
+                    }
+                }
+                if (!isMicCapturing && audioStream) {
+                    audioStream.getTracks().forEach(track => track.stop());
+                    audioStream = null;
+                }
+            };
+
+            recorder.start();
+            micCycleTimer = setTimeout(() => {
+                if (recorder.state !== 'inactive') {
+                    recorder.stop();
+                }
+                if (isMicCapturing) {
+                    startAppMicCycle();
+                }
+            }, 5000);
+        }
+
+        startAppMicCycle();
         
         // Update UI Button State
         isRecording = true;
@@ -304,12 +344,16 @@ async function startLiveAudioStream() {
 async function stopLiveAudioStream() {
     console.log("Stopping audio stream...");
     
+    isMicCapturing = false;
+    if (micCycleTimer) {
+        clearTimeout(micCycleTimer);
+        micCycleTimer = null;
+    }
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.stop();
-    }
-    
-    if (audioStream) {
+    } else if (audioStream) {
         audioStream.getTracks().forEach(track => track.stop());
+        audioStream = null;
     }
 
     // Update UI Button State
@@ -332,7 +376,7 @@ async function stopLiveAudioStream() {
         });
         
         const data = await response.json();
-        if (data.status === 'success') {
+        if (data.status === 'success' || data.status === 'no_speech') {
             displayFinalReport(data);
         }
     } catch (err) {
@@ -383,6 +427,12 @@ async function handleFileUpload(file) {
 
 // Display final compiled reports on page
 function displayFinalReport(data) {
+    if (data.status === 'no_speech' || (!data.summary && (!data.transcript || data.transcript.length === 0))) {
+        transcriptFeed.innerHTML = `<div class="empty-state">${data.message || 'No speech detected.'}</div>`;
+        summaryEmptyState.classList.add('hidden');
+        summaryReport.innerHTML = `<p>${data.message || 'No speech detected.'}</p>`;
+        return;
+    }
     // 1. Populate Transcript
     transcriptFeed.innerHTML = '';
     if (data.transcript && data.transcript.length > 0) {
@@ -517,7 +567,7 @@ window.addEventListener('message', async (event) => {
             const response = await fetch(`${BACKEND_URL}/api/join`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url: data.url, industry: data.industry, email: data.email || null })
+                body: JSON.stringify({ url: data.url, industry: data.industry, email: data.email || null, mode: 'extension' })
             });
             const resData = await response.json();
             

@@ -26,14 +26,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             activeTabId = currentTab.id;
             
             try {
-                // 2. Call /api/join to start a backend session
+                // 2. Call /api/join to start a backend session in extension mode
                 const joinResponse = await fetch(`${serverUrl}/api/join`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url: currentTab.url, industry: selectedIndustry })
+                    body: JSON.stringify({ url: currentTab.url, industry: selectedIndustry, mode: "extension" })
                 });
                 
                 const joinData = await joinResponse.json();
+                if (!joinResponse.ok || joinData.status === 'error') {
+                    sendResponse({ status: "error", error: joinData.message || "Failed to join backend session" });
+                    return;
+                }
                 activeSessionId = joinData.session_id || joinData.meeting_id;
                 console.log("Created backend session:", activeSessionId);
                 
