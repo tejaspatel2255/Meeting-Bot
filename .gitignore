@@ -81,7 +81,10 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 *.log
 *.sqlite
+*.sqlite3
 *.db
+*.db-shm
+*.db-wal
 vibenote.db
 
 # Local tools, wheels, and model caches
