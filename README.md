@@ -98,11 +98,9 @@ GEMINI_API_KEY=your_gemini_api_key_here
 GROQ_API_KEY=your_groq_api_key_here
 HF_TOKEN=your_hugging_face_token_here
 
-# SMTP Configuration for Email reports
-SMTP_SERVER=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USERNAME=your_email@gmail.com
-SMTP_PASSWORD=your_app_password_here
+# Email Reports (Gmail App Password)
+EMAIL_SENDER=your-gmail@gmail.com
+EMAIL_PASSWORD=your-gmail-app-password
 
 # Flask session signing key (set to a persistent random secret so logins survive restarts)
 SECRET_KEY=replace_with_a_secure_random_string

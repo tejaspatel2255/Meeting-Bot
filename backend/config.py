@@ -15,7 +15,8 @@ os.environ.setdefault("XDG_CACHE_HOME", _CACHE_DIR)
 os.makedirs(os.environ["HF_HUB_CACHE"], exist_ok=True)
 os.makedirs(os.environ["TORCH_HOME"], exist_ok=True)
 
-# Load environment variables from .env file
+# Load environment variables from backend/.env first, then fallback to cwd/root .env
+load_dotenv(os.path.join(_BACKEND_DIR, ".env"))
 load_dotenv()
 
 class Config:

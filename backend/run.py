@@ -7,18 +7,23 @@ backend_dir = os.path.dirname(os.path.abspath(__file__))
 root_dir = os.path.dirname(backend_dir)
 sys.path.append(backend_dir)
 
-# Load .env file from root
-env_path = os.path.join(root_dir, '.env')
-if os.path.exists(env_path):
-    print(f"Loading environment from: {env_path}")
-    load_dotenv(dotenv_path=env_path)
+# Load .env file from backend/ (or project root fallback)
+backend_env_path = os.path.join(backend_dir, '.env')
+root_env_path = os.path.join(root_dir, '.env')
+if os.path.exists(backend_env_path):
+    print(f"Loading environment from: {backend_env_path}")
+    load_dotenv(dotenv_path=backend_env_path)
+elif os.path.exists(root_env_path):
+    print(f"Loading environment from: {root_env_path}")
+    load_dotenv(dotenv_path=root_env_path)
 else:
-    print("Warning: No .env file found at root. Using system environment variables.")
+    print("Warning: No backend/.env file found. Using system environment variables.")
     load_dotenv()
 
 from config import Config
 from app import app, socketio
 from transcriber import load_models_at_startup
+import emotion_analyzer
 import gemini_client
 import knowledge_base
 
@@ -69,7 +74,8 @@ if __name__ == "__main__":
             print(f"Warning: Failed to auto-start Xvfb on boot: {e}", flush=True)
 
     run_checklist()
-    print("Preloading CPU speech models...")
+    print("Preloading CPU speech and emotion models...")
     load_models_at_startup()
+    emotion_analyzer.load_emotion_models_at_startup()
     print("Starting Flask-SocketIO application (threading)...")
     socketio.run(app, host='0.0.0.0', port=Config.PORT, debug=Config.DEBUG, allow_unsafe_werkzeug=True)
