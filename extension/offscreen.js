@@ -120,15 +120,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
             isCapturing = true;
             audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioContext.state === 'suspended') {
+                await audioContext.resume();
+            }
             const mixedDestination = audioContext.createMediaStreamDestination();
 
             // Tab audio: keep audible to user AND record into mixed stream
-            const tabSource = audioContext.createMediaStreamSource(tabStream);
-            tabSource.connect(audioContext.destination);
-            tabSource.connect(mixedDestination);
+            if (tabStream && tabStream.getAudioTracks().length > 0) {
+                const tabSource = audioContext.createMediaStreamSource(tabStream);
+                tabSource.connect(audioContext.destination);
+                tabSource.connect(mixedDestination);
+            }
 
             // Mic audio: record into mixed stream ONLY (never play my mic back to me)
-            if (micStream) {
+            if (micStream && micStream.getAudioTracks().length > 0) {
                 const micSource = audioContext.createMediaStreamSource(micStream);
                 micSource.connect(mixedDestination);
             }

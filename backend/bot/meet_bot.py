@@ -16,8 +16,14 @@ async def _human_type(page, selector: str, text: str):
 
 async def _human_move_and_click(page, selector: str):
     """Move mouse to element with slight random offset before clicking"""
+    await page.wait_for_selector(selector, state="visible", timeout=10000)
     element = await page.query_selector(selector)
+    if not element:
+        raise RuntimeError(f"Element not found for click: {selector}")
     box = await element.bounding_box()
+    if not box:
+        await element.click()
+        return
     # Move to a random point near center of element
     x = box['x'] + box['width'] / 2 + random.uniform(-5, 5)
     y = box['y'] + box['height'] / 2 + random.uniform(-3, 3)
@@ -65,6 +71,22 @@ class GoogleMeetBot(BaseBot):
                     self.stop()
                     raise RuntimeError("All Google Meet join attempts failed.")
 
+    async def _is_blocked_on_page(self) -> bool:
+        """Checks whether Google Meet refused entry or denied the join request."""
+        if not self.page:
+            return False
+        try:
+            blocked_loc = (
+                self.page.locator("text=You can't join this video call")
+                .or_(self.page.locator("text=You can't join this call"))
+                .or_(self.page.locator("text=Someone in the meeting has denied your request"))
+                .or_(self.page.locator("text=Returning to home screen"))
+                .first
+            )
+            return await blocked_loc.is_visible()
+        except Exception:
+            return False
+
     async def async_join(self):
         self.playwright = await async_playwright().start()
         
@@ -96,7 +118,6 @@ class GoogleMeetBot(BaseBot):
         )
         
         self.context = await self.browser.new_context(
-            user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             viewport={"width": 1280, "height": 720}
         )
         
@@ -143,8 +164,14 @@ class GoogleMeetBot(BaseBot):
         self.page = await self.context.new_page()
         
         self.log(f"Navigating to Meet: {self.url}")
-        await self.page.goto(self.url)
-        await _random_delay(1000, 2000)
+        await self.page.goto(self.url, wait_until="domcontentloaded")
+        await _random_delay(1500, 2500)
+
+        if await self._is_blocked_on_page():
+            self.status = "blocked"
+            self._notify("blocked", "Google Meet blocked the bot. Use the Chrome extension instead.")
+            self.stop()
+            return
         
         try:
             dismiss_buttons = [
@@ -153,10 +180,17 @@ class GoogleMeetBot(BaseBot):
                 "[aria-label='Close']"
             ]
             for selector in dismiss_buttons:
-                if await self.page.locator(selector).is_visible():
-                    await self.page.click(selector, timeout=2000)
+                loc = self.page.locator(selector).first
+                if await loc.is_visible():
+                    await loc.click(timeout=2000)
         except Exception:
             pass
+
+        if await self._is_blocked_on_page():
+            self.status = "blocked"
+            self._notify("blocked", "Google Meet blocked the bot. Use the Chrome extension instead.")
+            self.stop()
+            return
 
         try:
             name_input_selector = "input[type='text'], [placeholder='Your name']"
@@ -167,6 +201,11 @@ class GoogleMeetBot(BaseBot):
             self.log(f"Filled name: {bot_name}")
             await _random_delay(800, 1500)
         except Exception as e:
+            if await self._is_blocked_on_page():
+                self.status = "blocked"
+                self._notify("blocked", "Google Meet blocked the bot. Use the Chrome extension instead.")
+                self.stop()
+                return
             raise RuntimeError(f"Could not find name input field on Google Meet page: {e}")
             
         try:
@@ -183,14 +222,15 @@ class GoogleMeetBot(BaseBot):
         
         while self.running and not self._stop_requested.is_set():
             # Check if blocked or denied entry
-            if await self.page.locator("text=You can't join this call, text=Someone in the meeting has denied your request").is_visible():
+            if await self._is_blocked_on_page():
                 self.status = "blocked"
                 self._notify("blocked", "Google Meet blocked the bot. Use the Chrome extension instead.")
                 self.stop()
                 break
                 
-            # Check if admitted
-            if await self.page.locator("[aria-label='Leave call'], button:has-text('Leave'), [aria-label='More options']").is_visible():
+            # Check if admitted (Leave call button only appears inside the active call)
+            leave_loc = self.page.locator("[aria-label='Leave call']").or_(self.page.locator("button:has-text('Leave')")).first
+            if await leave_loc.is_visible():
                 self.status = "live"
                 self._notify("admitted", "Bot successfully admitted to Google Meet.")
                 self.log("Live")
