@@ -102,8 +102,11 @@ HF_TOKEN=your_hugging_face_token_here
 EMAIL_SENDER=your-gmail@gmail.com
 EMAIL_PASSWORD=your-gmail-app-password
 
-# Flask session signing key (set to a persistent random secret so logins survive restarts)
+# Flask session signing key (required when DEBUG=False)
 SECRET_KEY=replace_with_a_secure_random_string
+PORT=5000
+DEBUG=False
+CORS_ORIGINS=http://localhost:5000,http://127.0.0.1:5000
 
 # Bot configuration
 DISPLAY=:99
@@ -128,16 +131,12 @@ TORCH_HOME=./.cache/torch
 ---
 
 ### Option A: Run via Docker Compose (Recommended)
-Docker comes pre-configured with Xvfb (Virtual Framebuffer) and Pulseaudio required to spin up headless browsers and record tab audio streams on Linux environments:
-
-1.  **Build and start the services**:
+1. **Build and start the CPU-only container** (with persistent SQLite & model cache volumes):
     ```bash
-    docker-compose up --build
+    docker compose up --build
     ```
-2.  **Open the client**:
-    Open `frontend/index.html` in your web browser.
-3.  **Initiate a session**:
-    Input your meeting URL, select your industry, and start recording. The background playwright bot will automatically join the room.
+2. **Open the dashboard:**
+    Navigate to `http://localhost:5000/` in Google Chrome.
 
 ---
 
@@ -166,7 +165,7 @@ Docker comes pre-configured with Xvfb (Virtual Framebuffer) and Pulseaudio requi
     python run.py
     ```
 3.  **Open the Dashboard**:
-    Open `frontend/index.html` in Google Chrome or any modern browser.
+    Navigate to `http://localhost:5000/` in Google Chrome (served directly by Flask).
 
 ---
 

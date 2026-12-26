@@ -7,6 +7,11 @@ import numpy as np
 
 # Add backend directory to system path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+os.environ["TESTING"] = "True"
+import config
+config.Config.GEMINI_API_KEY = ""
+config.Config.GROQ_API_KEY = ""
+config.Config.HF_TOKEN = ""
 
 from transcriber import transcribe_chunk
 from gemini_client import analyze_line, generate_summary
@@ -127,7 +132,10 @@ def test_shared_active_sessions_and_idempotent_end():
         end_2 = client.post("/api/end", json={"session_id": ext_sid})
         assert end_1.status_code == 200 and end_2.status_code == 200
         assert end_1.get_json()["status"] == "success"
-        assert end_2.get_json() == end_1.get_json()
+        d1, d2 = end_1.get_json(), end_2.get_json()
+        assert d2["status"] == d1["status"]
+        assert d2["session_id"] == d1["session_id"]
+        assert d2["summary"] == d1["summary"]
         assert mock_sum.call_count == 1
 
     # Clean up mic session
@@ -958,6 +966,49 @@ def test_json_glossaries_and_custom_crud_live_scan():
     assert client_a.delete(f"/api/glossary/{term_id}").status_code == 404
 
 
+def test_phase7_security_upload_and_session_eviction():
+    from unittest.mock import patch
+    import app as app_module
+
+    # 1. CORS restricted to configured origins (no wildcard '*')
+    assert app_module.Config.CORS_ORIGINS != ["*"]
+    assert "http://localhost:5000" in app_module.Config.CORS_ORIGINS
+
+    # 2. Disallowed upload extension rejected with 400
+    client, _, _ = _get_authed_client(app_module, "sec")
+    bad_up = client.post(
+        "/api/upload",
+        data={"file": (io.BytesIO(b"not-audio"), "../../evil.exe"), "industry": "manufacturing"},
+        content_type="multipart/form-data",
+    )
+    assert bad_up.status_code == 400
+
+    # 3. Finished session evicted from in-memory state_manager after /api/end
+    res_join = client.post("/api/join", json={"mode": "mic", "platform": "Mic", "industry": "manufacturing"})
+    assert res_join.status_code == 200
+    sid = res_join.get_json()["session_id"]
+    assert app_module.state_manager.get(sid) is not None
+
+    with patch("app.transcribe_chunk", return_value="Check OEE today."), \
+         patch("app.gemini_client.call_llm", side_effect=RuntimeError("Mocked offline")):
+        app_module.process_audio(sid, b"audio-bytes", speaker="You")
+
+    with patch("app.gemini_client.generate_summary", return_value={
+        "summary": "Checked OEE.",
+        "key_topics": ["OEE"],
+        "decisions": [],
+        "action_items": [],
+        "emotional_insights": [],
+        "overall_sentiment": "Neutral",
+    }), patch("app.gemini_client.suggest_speaker_roles", return_value={}), \
+       patch("app.email_sender.send_meeting_report", return_value=True):
+        end_res = client.post("/api/end", json={"session_id": sid})
+        assert end_res.status_code == 200
+        assert end_res.get_json()["status"] == "success"
+
+    assert app_module.state_manager.get(sid) is None, "Finished session must be evicted from memory"
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("VibeNote AI Pipeline - Final Integration Testing")
@@ -965,6 +1016,7 @@ if __name__ == "__main__":
     
     tests = [
         ("CPU-only & SocketIO threading test", test_cpu_only_and_socketio_threading),
+        ("Phase 7 security, upload validation & session eviction test", test_phase7_security_upload_and_session_eviction),
         ("Auth register/login/logout & default email test", test_auth_register_login_logout_and_default_email),
         ("DB migration preserves existing meetings test", test_db_migration_preserves_existing_meetings),
         ("User isolation (REST & Socket.IO) test", test_user_isolation_rest_and_socket),

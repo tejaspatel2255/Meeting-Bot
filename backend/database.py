@@ -3,8 +3,9 @@ import sqlite3, json, threading, hashlib, secrets
 from datetime import datetime, timezone
 import os
 
-# Create in backend folder
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vibenote.db")
+# Create in backend folder (or DB_PATH env var for Docker volume persistence)
+DB_PATH = os.environ.get("DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "vibenote.db")
+os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
 
 
 def _utc_now_iso() -> str:

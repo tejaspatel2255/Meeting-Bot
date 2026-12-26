@@ -21,8 +21,19 @@ load_dotenv()
 
 class Config:
     """Configuration class for VibeNote application."""
-    SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-    
+    DEBUG = os.environ.get("DEBUG", "False").lower() in ("true", "1", "yes")
+    _raw_secret = os.environ.get("SECRET_KEY", "").strip()
+    if not _raw_secret or _raw_secret.startswith("replace_with_"):
+        if DEBUG or os.environ.get("TESTING", "").lower() in ("true", "1", "yes"):
+            _raw_secret = secrets.token_hex(32)
+        else:
+            raise RuntimeError("SECRET_KEY environment variable must be set when DEBUG=False.")
+    SECRET_KEY = _raw_secret
+
+    # Allowed CORS & Socket.IO origins (comma-separated)
+    _raw_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5000,http://127.0.0.1:5000")
+    CORS_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
     # API Keys
     GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
     GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
@@ -32,11 +43,11 @@ class Config:
     
     # App Settings
     PORT = int(os.environ.get("PORT", 5000))
-    DEBUG = os.environ.get("DEBUG", "True").lower() in ("true", "1", "yes")
     
     # File Upload Settings
     UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER", "uploads")
     MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH", 50 * 1024 * 1024)) # 50 MB default
+    ALLOWED_AUDIO_EXTENSIONS = frozenset({"wav", "mp3", "webm", "ogg", "m4a", "flac", "mp4", "aac"})
 
     # CPU-only Speech Transcription Settings (faster-whisper)
     WHISPER_LIVE_MODEL = os.environ.get("WHISPER_LIVE_MODEL", "tiny")

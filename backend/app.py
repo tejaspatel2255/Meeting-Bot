@@ -20,6 +20,8 @@ from flask_login import (
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from flask_cors import CORS
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from config import Config
 from transcriber import (
@@ -43,8 +45,13 @@ FRONTEND_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__fi
 # Create Flask app and configure SocketIO (threading mode so background threads can emit cleanly)
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
 app.config.from_object(Config)
-CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+CORS(app, resources={r"/*": {"origins": Config.CORS_ORIGINS}}, supports_credentials=True)
+socketio = SocketIO(app, cors_allowed_origins=Config.CORS_ORIGINS, async_mode="threading")
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_file_too_large(e):
+    return jsonify({"status": "error", "message": "Uploaded file exceeds maximum allowed size."}), 413
 
 login_manager = LoginManager()
 login_manager.init_app(app)
@@ -615,6 +622,7 @@ def process_uploaded_file(file_path, industry, meeting_id):
                 "overall_sentiment": "Neutral",
                 "speaker_stats": [],
             }, room=meeting_id)
+            state_manager.delete(meeting_id)
             return
 
         if whisper_segments:
@@ -713,6 +721,7 @@ def process_uploaded_file(file_path, industry, meeting_id):
 
             socketio.emit("upload_progress", {"meeting_id": meeting_id, "stage": "complete", "message": "Processing complete."}, room=meeting_id)
             socketio.emit("final_report", report_payload, room=meeting_id)
+            state_manager.delete(meeting_id)
             print(f"[Thread] Finished processing. Emitted final compiled report for room {meeting_id}.", flush=True)
 
     except Exception as e:
@@ -972,9 +981,16 @@ def api_upload():
         return jsonify({"status": "error", "message": "No file part in the request"}), 400
         
     file = request.files['file']
-    if file.filename == '':
+    safe_name = secure_filename(file.filename or '')
+    if not safe_name:
         return jsonify({"status": "error", "message": "No selected file"}), 400
-        
+    ext = safe_name.rsplit('.', 1)[-1].lower() if '.' in safe_name else ''
+    if ext not in Config.ALLOWED_AUDIO_EXTENSIONS:
+        return jsonify({
+            "status": "error",
+            "message": f"Unsupported file type '.{ext}'. Allowed audio formats: {', '.join(sorted(Config.ALLOWED_AUDIO_EXTENSIONS))}."
+        }), 400
+
     industry = request.form.get('industry', 'Manufacturing').lower()
     if industry not in ["manufacturing", "construction", "financial services"]:
         industry = "manufacturing"
@@ -983,7 +999,7 @@ def api_upload():
     # Save to temp directory
     temp_dir = tempfile.gettempdir()
     file_id = uuid.uuid4().hex[:8]
-    filename = f"{file_id}_{file.filename}"
+    filename = f"{file_id}_{safe_name}"
     file_path = os.path.join(temp_dir, filename)
     file.save(file_path)
     
@@ -1026,7 +1042,50 @@ def api_end():
 
     state = state_manager.get(session_id)
     if not state:
-        return jsonify({"status": "error", "message": "Session not found"}), 404
+        db_meeting = db.get_meeting(session_id)
+        if not db_meeting:
+            return jsonify({"status": "error", "message": "Session not found"}), 404
+        if db_meeting.get("user_id") != current_user.id:
+            return jsonify({"status": "error", "message": "Forbidden: you do not own this session."}), 403
+        db_summary = db.get_summary(session_id)
+        db_transcript = db.get_transcript(session_id)
+        if not db_transcript and not db_summary:
+            return jsonify({
+                "status": "no_speech",
+                "message": "No speech detected",
+                "session_id": session_id,
+                "meeting_id": session_id,
+                "industry": db_meeting.get("industry", "manufacturing"),
+                "transcript": [],
+                "topics": [],
+                "emotions": {},
+                "summary": "",
+                "key_topics": [],
+                "decisions": [],
+                "action_items": [],
+                "emotional_insights": [],
+                "overall_sentiment": "Neutral",
+                "speaker_stats": [],
+            })
+        emotions = [l.get("emotion", "Neutral") for l in db_transcript]
+        raw_topics = (db_summary or {}).get("key_topics", [])
+        return jsonify({
+            "status": "success",
+            "session_id": session_id,
+            "meeting_id": session_id,
+            "industry": db_meeting.get("industry", "manufacturing"),
+            "transcript": db_transcript,
+            "topics": [{"text": t, "value": 70 + (i * 3) % 30} for i, t in enumerate(raw_topics)],
+            "emotions": get_emotions_chart_data(emotions),
+            "summary": (db_summary or {}).get("summary", ""),
+            "key_topics": raw_topics,
+            "decisions": (db_summary or {}).get("decisions", []),
+            "action_items": (db_summary or {}).get("action_items", []),
+            "emotional_insights": (db_summary or {}).get("emotional_insights", []),
+            "overall_sentiment": (db_summary or {}).get("overall_sentiment", "Neutral"),
+            "speaker_stats": (db_summary or {}).get("speaker_stats", []),
+            "speaker_roles": db.get_speaker_roles(session_id),
+        })
     if state.get("user_id") != current_user.id:
         return jsonify({"status": "error", "message": "Forbidden: you do not own this session."}), 403
 
@@ -1079,12 +1138,14 @@ def api_end():
         state_manager.update(session_id, "final_report", empty_report)
         socketio.emit("final_report", empty_report, room=session_id)
         socketio.emit("session_ended", {"session_id": session_id, "meeting_id": session_id}, room=session_id)
+        state_manager.delete(session_id)
         print(f"Session {session_id} ended with no speech detected.", flush=True)
         return jsonify(empty_report)
 
     final_report = _finalize_and_compile_report(session_id, industry)
     socketio.emit("final_report", final_report, room=session_id)
     socketio.emit("session_ended", {"session_id": session_id, "meeting_id": session_id}, room=session_id)
+    state_manager.delete(session_id)
 
     print(f"Session {session_id} finalized and ended.", flush=True)
     return jsonify(final_report)

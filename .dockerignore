@@ -1,0 +1,13 @@
+.git
+.venv
+backend/.venv
+backend/.cache
+backend/vibenote.db*
+backend/.env
+backend/uploads/*
+!backend/uploads/.gitkeep
+tools
+backend/wheel_check
+**/__pycache__
+*.pyc
+*.log
