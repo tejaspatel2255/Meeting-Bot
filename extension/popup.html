@@ -3,245 +3,69 @@
 <head>
     <meta charset="UTF-8">
     <title>VibeNote Capturer</title>
-    <style>
-        :root {
-            --bg-base: #0a0b10;
-            --bg-card: rgba(22, 24, 37, 0.95);
-            --primary: #8b5cf6;
-            --primary-hover: #7c3aed;
-            --secondary: #06b6d4;
-            --text-main: #f3f4f6;
-            --text-muted: #9ca3af;
-            --success: #10b981;
-            --danger: #ef4444;
-            --border: rgba(255, 255, 255, 0.08);
-        }
-
-        body {
-            width: 320px;
-            margin: 0;
-            padding: 16px;
-            background: var(--bg-base);
-            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-            color: var(--text-main);
-            overflow: hidden;
-        }
-
-        .header {
-            display: flex;
-            align-items: center;
-            justify-content: flex-start;
-            gap: 10px;
-            border-bottom: 1px solid var(--border);
-            padding-bottom: 12px;
-            margin-bottom: 16px;
-        }
-
-        .logo-icon {
-            width: 28px;
-            height: 28px;
-            border-radius: 6px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: bold;
-            font-size: 14px;
-            color: #fff;
-            box-shadow: 0 0 10px rgba(139, 92, 246, 0.4);
-        }
-
-        .logo-title {
-            font-size: 16px;
-            font-weight: 700;
-            letter-spacing: -0.5px;
-        }
-
-        .status-section {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 16px;
-            background: var(--bg-card);
-            padding: 10px 12px;
-            border-radius: 8px;
-            border: 1px solid var(--border);
-        }
-
-        .status-label {
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-muted);
-        }
-
-        .status-badge {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        .status-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: var(--danger);
-        }
-
-        .status-dot.active {
-            animation: pulse 1.5s infinite;
-        }
-
-        .form-group {
-            margin-bottom: 12px;
-        }
-
-        label {
-            display: block;
-            font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: var(--text-muted);
-            margin-bottom: 6px;
-        }
-
-        input, select {
-            width: 100%;
-            padding: 8px 10px;
-            background: rgba(0, 0, 0, 0.2);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            color: var(--text-main);
-            font-size: 13px;
-            outline: none;
-            box-sizing: border-box;
-        }
-
-        input:focus, select:focus {
-            border-color: var(--primary);
-        }
-
-        .btn-group {
-            margin-top: 18px;
-        }
-
-        button {
-            width: 100%;
-            padding: 10px;
-            border-radius: 6px;
-            border: none;
-            font-weight: 600;
-            font-size: 13px;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .btn-start {
-            background: linear-gradient(135deg, var(--primary), var(--primary-hover));
-            color: #fff;
-            box-shadow: 0 4px 10px rgba(139, 92, 246, 0.3);
-        }
-
-        .btn-start:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 6px 14px rgba(139, 92, 246, 0.4);
-        }
-
-        .btn-stop {
-            background: var(--danger);
-            color: #fff;
-            box-shadow: 0 4px 10px rgba(239, 68, 68, 0.3);
-            display: none;
-        }
-
-        .btn-stop:hover {
-            background: #dc2626;
-        }
-
-        .info-card {
-            margin-top: 14px;
-            padding: 10px;
-            background: rgba(255, 255, 255, 0.02);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            font-size: 11px;
-            color: var(--text-muted);
-            line-height: 1.4;
-        }
-
-        .url-text {
-            color: var(--secondary);
-            font-weight: 600;
-            word-break: break-all;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.5; }
-        }
-    </style>
+    <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-    <div class="header">
-        <div class="logo-icon">VN</div>
-        <div class="logo-title">VibeNote Web Capturer</div>
+<body class="popup-body">
+    <div class="popup-header">
+        <div class="logo-icon">V</div>
+        <div class="logo-title">VibeNote Capturer</div>
     </div>
 
-    <div class="status-section">
-        <span class="status-label">Capture State</span>
-        <div class="status-badge">
-            <span class="status-dot" id="statusDot"></span>
-            <span id="statusText">Stopped</span>
+    <!-- Signed Out: Sign-in only + Advanced server URL -->
+    <div id="authLoggedOutBox" class="card">
+        <div class="form-group">
+            <label for="extEmail" class="field-label">Account Email</label>
+            <input type="email" id="extEmail" class="input" placeholder="you@company.com">
+        </div>
+        <div class="form-group">
+            <label for="extPassword" class="field-label">Password</label>
+            <input type="password" id="extPassword" class="input" placeholder="Password">
+        </div>
+        <details class="advanced-box">
+            <summary>Advanced</summary>
+            <div class="form-group">
+                <label for="serverUrl" class="field-label">VibeNote Server URL</label>
+                <input type="text" id="serverUrl" class="input" value="http://localhost:5000">
+            </div>
+        </details>
+        <div id="extAuthError" class="auth-error"></div>
+        <button class="btn btn-primary" id="extLoginBtn" type="button">Sign In to Extension</button>
+    </div>
+
+    <!-- Signed In: Account, Industry, Capture Status, Start/Stop -->
+    <div id="authLoggedInBox" class="status-row" style="display: none;">
+        <span id="extUserEmail" class="user-email"></span>
+        <button id="extLogoutBtn" class="btn btn-secondary btn-sm" type="button">Sign Out</button>
+    </div>
+
+    <div id="signedInControls" style="display: none;">
+        <div class="status-row">
+            <span class="status-label">Capture Status</span>
+            <div class="status-badge">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="statusText">Stopped</span>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="industry" class="field-label">Industry Context</label>
+            <select id="industry" class="select">
+                <option value="manufacturing">Manufacturing</option>
+                <option value="construction">Construction</option>
+                <option value="financial services">Financial Services</option>
+            </select>
+        </div>
+
+        <button class="btn btn-primary" id="startBtn" type="button">Start Capturing</button>
+        <button class="btn btn-danger" id="stopBtn" type="button" style="display: none;">Stop Capturing</button>
+
+        <div class="info-note">
+            <div><strong>Active Tab:</strong> <span class="url-text" id="tabUrl">Detecting...</span></div>
         </div>
     </div>
 
-    <div class="form-group">
-        <label for="serverUrl">VibeNote Server URL</label>
-        <input type="text" id="serverUrl" value="http://localhost:5000">
-    </div>
-
-    <!-- Extension Account Auth (stores revocable token only, never password) -->
-    <div id="authLoggedOutBox" class="info-card" style="margin-top: 0; margin-bottom: 12px;">
-        <div class="form-group" style="margin-bottom: 8px;">
-            <label for="extEmail">Account Email</label>
-            <input type="email" id="extEmail" placeholder="you@company.com">
-        </div>
-        <div class="form-group" style="margin-bottom: 8px;">
-            <label for="extPassword">Password</label>
-            <input type="password" id="extPassword" placeholder="Password">
-        </div>
-        <div id="extAuthError" style="display: none; color: var(--danger); font-size: 11px; margin-bottom: 8px;"></div>
-        <button class="btn-start" id="extLoginBtn" type="button">Sign In to Extension</button>
-    </div>
-
-    <div id="authLoggedInBox" class="status-section" style="display: none; margin-bottom: 12px; gap: 8px;">
-        <span id="extUserEmail" style="font-size: 11px; color: var(--secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></span>
-        <button id="extLogoutBtn" type="button" style="width: auto; padding: 5px 8px; font-size: 11px; background: rgba(239, 68, 68, 0.2); color: #fca5a5;">Sign Out</button>
-    </div>
-
-    <div class="form-group">
-        <label for="industry">Industry Context</label>
-        <select id="industry">
-            <option value="manufacturing">Manufacturing</option>
-            <option value="construction">Construction</option>
-            <option value="financial services">Financial Services</option>
-        </select>
-    </div>
-
-    <div class="btn-group">
-        <button class="btn-start" id="startBtn">Start Capturing</button>
-        <button class="btn-stop" id="stopBtn">Stop Capturing</button>
-    </div>
-
-    <div class="info-card">
-        <div style="margin-bottom: 6px;"><strong>Active Tab:</strong> <span class="url-text" id="tabUrl">Detecting...</span></div>
-        Captures tab audio from online meetings (Google Meet, Zoom, Teams) and streams it directly to your VibeNote dashboard.
-    </div>
-
-    <div style="margin-top: 12px; text-align: center;">
-        <a href="http://localhost:5000" target="_blank" id="dashboardLink" style="color: var(--primary); font-size: 11px; text-decoration: none; font-weight: 600;">Open VibeNote Dashboard &rarr;</a>
+    <div class="footer-link-wrap">
+        <a href="http://localhost:5000" target="_blank" id="dashboardLink" class="dashboard-link">Open VibeNote Dashboard &rarr;</a>
     </div>
 
     <script src="popup.js"></script>

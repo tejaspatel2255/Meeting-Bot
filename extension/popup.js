@@ -16,15 +16,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     const extLogoutBtn = document.getElementById('extLogoutBtn');
     const extUserEmailEl = document.getElementById('extUserEmail');
 
+    const signedInControls = document.getElementById('signedInControls');
+    if (serverUrlInput && dashboardLink) {
+        serverUrlInput.addEventListener('input', () => {
+            const val = serverUrlInput.value.trim().replace(/\/+$/, '');
+            if (val) dashboardLink.href = val;
+        });
+    }
+
     function renderAuthState(authToken, authEmail) {
         if (authToken && authEmail) {
             authLoggedOutBox.style.display = 'none';
             authLoggedInBox.style.display = 'flex';
+            if (signedInControls) signedInControls.style.display = 'block';
             extUserEmailEl.textContent = authEmail;
             startBtn.disabled = false;
         } else {
             authLoggedOutBox.style.display = 'block';
             authLoggedInBox.style.display = 'none';
+            if (signedInControls) signedInControls.style.display = 'none';
             extUserEmailEl.textContent = '';
             startBtn.disabled = true;
         }
