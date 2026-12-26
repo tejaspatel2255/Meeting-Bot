@@ -129,6 +129,12 @@
     min-height: 0;
 }
 
+.live-chart-panel {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .live-col-right {
     display: grid;
     grid-template-rows: minmax(0, 0.85fr) minmax(0, 1.15fr);
