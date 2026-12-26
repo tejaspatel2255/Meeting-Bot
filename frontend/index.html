@@ -3,657 +3,106 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VibeNote AI — Real-Time Meeting Analytics</title>
-    <!-- Google Fonts -->
+    <title>VibeNote AI — Real-Time Meeting Intelligence</title>
+
+    <!-- Google Fonts: Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- FontAwesome Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <!-- Socket.IO Client -->
-    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
-    <style>
-        :root {
-            --bg-base: #0f0f13;
-            --bg-panel: #16161f;
-            --bg-panel-alt: #1e1e2d;
-            --primary: #8b5cf6;
-            --primary-hover: #7c3aed;
-            --secondary: #06b6d4;
-            --text-main: #f3f4f6;
-            --text-muted: #9ca3af;
-            --border: rgba(255, 255, 255, 0.07);
-            
-            /* Emotion colors */
-            --emo-positive: #10b981;
-            --emo-negative: #ef4444;
-            --emo-hesitant: #f59e0b;
-            --emo-confused: #8b5cf6;
-            --emo-enthusiastic: #3b82f6;
-            --emo-neutral: #6b7280;
-        }
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-        body {
-            margin: 0;
-            padding: 0;
-            background: var(--bg-base);
-            font-family: 'Inter', sans-serif;
-            color: var(--text-main);
-            overflow-x: hidden;
-        }
+    <!-- Font Awesome 6 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
-        .dashboard-container {
-            display: flex;
-            flex-direction: column;
-            min-height: 100vh;
-            padding: 20px;
-            box-sizing: border-box;
-            gap: 20px;
-        }
+    <!-- Modular Stylesheets -->
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/layout.css">
 
-        /* Top Bar */
-        .top-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            background: var(--bg-panel);
-            padding: 14px 24px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-        }
-
-        .logo-section {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .logo-icon {
-            width: 32px;
-            height: 32px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #fff;
-            font-size: 16px;
-            box-shadow: 0 0 15px rgba(139, 92, 246, 0.4);
-        }
-
-        .logo-title {
-            font-size: 18px;
-            font-weight: 800;
-            letter-spacing: -0.5px;
-            margin: 0;
-        }
-
-        .status-badge {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            background: rgba(0, 0, 0, 0.25);
-            padding: 6px 12px;
-            border-radius: 20px;
-            border: 1px solid var(--border);
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        .status-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: var(--emo-neutral);
-        }
-
-        .status-dot.active {
-            background: var(--emo-positive);
-            box-shadow: 0 0 10px var(--emo-positive);
-            animation: pulse 1.5s infinite;
-        }
-
-        .controls-section {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        select {
-            background: var(--bg-panel-alt);
-            border: 1px solid var(--border);
-            color: var(--text-main);
-            padding: 8px 12px;
-            border-radius: 8px;
-            outline: none;
-            font-size: 13px;
-            cursor: pointer;
-        }
-
-        .btn {
-            padding: 8px 16px;
-            border-radius: 8px;
-            font-weight: 600;
-            font-size: 13px;
-            border: none;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            transition: all 0.2s ease;
-        }
-
-        .btn-primary {
-            background: linear-gradient(135deg, var(--primary), var(--primary-hover));
-            color: #fff;
-            box-shadow: 0 4px 10px rgba(139, 92, 246, 0.2);
-        }
-
-        .btn-primary:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 6px 15px rgba(139, 92, 246, 0.35);
-        }
-
-        .btn-secondary {
-            background: var(--bg-panel-alt);
-            border: 1px solid var(--border);
-            color: var(--text-main);
-        }
-
-        .btn-secondary:hover {
-            background: rgba(255, 255, 255, 0.05);
-        }
-
-        .btn-danger {
-            background: var(--emo-negative);
-            color: #fff;
-            box-shadow: 0 4px 10px rgba(239, 68, 68, 0.2);
-        }
-
-        .btn-danger:hover {
-            background: #dc2626;
-            transform: translateY(-1px);
-        }
-
-        /* Progress Bar */
-        .progress-container {
-            width: 100%;
-            height: 4px;
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 2px;
-            overflow: hidden;
-            display: none;
-            margin-top: -10px;
-        }
-
-        .progress-bar {
-            height: 100%;
-            width: 0%;
-            background: linear-gradient(90deg, var(--primary), var(--secondary));
-            animation: pulse-progress 2s infinite linear;
-            transition: width 0.4s ease;
-        }
-
-        /* Grid Layout */
-        .main-grid {
-            display: grid;
-            grid-template-columns: 4fr 6fr;
-            gap: 20px;
-        }
-
-        .panel {
-            background: var(--bg-panel);
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
-            display: flex;
-            flex-direction: column;
-            padding: 20px;
-            box-sizing: border-box;
-        }
-
-        .panel-title {
-            font-size: 15px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: var(--text-muted);
-            margin-top: 0;
-            margin-bottom: 16px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        /* Left Panel: Transcript */
-        .transcript-feed {
-            height: 520px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            padding-right: 6px;
-        }
-
-        .transcript-bubble {
-            background: var(--bg-panel-alt);
-            padding: 12px 16px;
-            border-radius: 10px;
-            border-left: 4px solid var(--emo-neutral);
-            animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-            position: relative;
-        }
-
-        .bubble-meta {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 6px;
-            font-size: 12px;
-        }
-
-        .speaker-name {
-            font-weight: 700;
-            color: var(--secondary);
-        }
-
-        .bubble-timestamp {
-            color: var(--text-muted);
-            font-size: 11px;
-        }
-
-        .bubble-text {
-            font-size: 13.5px;
-            line-height: 1.5;
-            color: var(--text-main);
-        }
-
-        /* Emotion Badges */
-        .emo-badge {
-            font-size: 10px;
-            font-weight: 700;
-            padding: 2px 8px;
-            border-radius: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-left: 8px;
-        }
-
-        .emo-positive { background: rgba(16, 185, 129, 0.15); color: var(--emo-positive); border: 1px solid rgba(16, 185, 129, 0.3); }
-        .emo-negative { background: rgba(239, 68, 68, 0.15); color: var(--emo-negative); border: 1px solid rgba(239, 68, 68, 0.3); }
-        .emo-hesitant { background: rgba(245, 158, 11, 0.15); color: var(--emo-hesitant); border: 1px solid rgba(245, 158, 11, 0.3); }
-        .emo-confused { background: rgba(139, 92, 246, 0.15); color: var(--emo-confused); border: 1px solid rgba(139, 92, 246, 0.3); }
-        .emo-enthusiastic { background: rgba(59, 130, 246, 0.15); color: var(--emo-enthusiastic); border: 1px solid rgba(59, 130, 246, 0.3); }
-        .emo-neutral { background: rgba(107, 114, 128, 0.15); color: var(--emo-neutral); border: 1px solid rgba(107, 114, 128, 0.3); }
-
-        /* Jargon Highlight Tooltips */
-        .jargon-highlight {
-            border-bottom: 1.5px dashed var(--secondary);
-            cursor: help;
-            position: relative;
-            color: var(--secondary);
-            font-weight: 600;
-        }
-
-        #floatingJargonTooltip {
-            position: fixed;
-            display: none;
-            background: #111827;
-            color: #f3f4f6;
-            padding: 8px 12px;
-            border-radius: 6px;
-            border: 1px solid rgba(6, 182, 212, 0.45);
-            font-size: 11.5px;
-            max-width: 280px;
-            z-index: 10050;
-            pointer-events: none;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.65);
-            line-height: 1.45;
-            font-weight: 400;
-        }
-
-        /* Right Panel Modules */
-        .right-layout {
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-        }
-
-        .chart-box {
-            height: 250px;
-            position: relative;
-        }
-
-        .topic-box {
-            min-height: 210px;
-            display: flex;
-            flex-wrap: wrap;
-            align-content: center;
-            justify-content: center;
-            gap: 12px;
-            padding: 10px;
-            background: var(--bg-panel-alt);
-            border-radius: 10px;
-            border: 1px solid var(--border);
-        }
-
-        .topic-tag {
-            padding: 6px 12px;
-            border-radius: 20px;
-            background: rgba(255, 255, 255, 0.03);
-            border: 1px solid var(--border);
-            color: var(--text-main);
-            font-weight: 500;
-            transition: all 0.2s ease;
-        }
-
-        .topic-tag:hover {
-            background: rgba(6, 182, 212, 0.1);
-            border-color: var(--secondary);
-            transform: scale(1.05);
-        }
-
-        /* Bottom Post-Meeting Report */
-        .bottom-report-panel {
-            display: none;
-            background: var(--bg-panel);
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            padding: 24px;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-            animation: fadeIn 0.4s ease;
-        }
-
-        .report-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 24px;
-            margin-top: 16px;
-        }
-
-        .summary-content {
-            background: var(--bg-panel-alt);
-            padding: 20px;
-            border-radius: 10px;
-            border: 1px solid var(--border);
-            line-height: 1.6;
-            font-size: 14px;
-        }
-
-        .summary-content h3 {
-            margin-top: 0;
-            color: var(--primary);
-            font-size: 16px;
-        }
-
-        .decisions-box {
-            background: var(--bg-panel-alt);
-            padding: 20px;
-            border-radius: 10px;
-            border: 1px solid var(--border);
-            margin-bottom: 20px;
-        }
-
-        .decisions-box h3 {
-            margin-top: 0;
-            color: var(--secondary);
-            font-size: 16px;
-        }
-
-        .actions-table-wrapper {
-            background: var(--bg-panel-alt);
-            border-radius: 10px;
-            border: 1px solid var(--border);
-            overflow: hidden;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 13.5px;
-            text-align: left;
-        }
-
-        th {
-            background: rgba(255, 255, 255, 0.04);
-            padding: 12px 16px;
-            font-weight: 700;
-            color: var(--text-muted);
-            border-bottom: 1px solid var(--border);
-        }
-
-        td {
-            padding: 12px 16px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-            color: var(--text-main);
-        }
-
-        tr:last-child td {
-            border-bottom: none;
-        }
-
-        /* Modal Overlay Styles */
-        .modal-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0, 0, 0, 0.85);
-            backdrop-filter: blur(8px);
-            z-index: 1000;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.3s ease;
-        }
-
-        .modal-overlay.active {
-            opacity: 1;
-            pointer-events: auto;
-        }
-
-        .modal-card {
-            background: var(--bg-panel);
-            width: 450px;
-            padding: 30px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-            transform: scale(0.9);
-            transition: transform 0.3s ease;
-        }
-
-        .modal-overlay.active .modal-card {
-            transform: scale(1);
-        }
-
-        .modal-title {
-            font-size: 20px;
-            font-weight: 800;
-            margin-top: 0;
-            margin-bottom: 16px;
-            color: var(--secondary);
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .modal-step {
-            display: flex;
-            gap: 12px;
-            margin-bottom: 16px;
-            font-size: 13.5px;
-            line-height: 1.5;
-        }
-
-        .step-number {
-            width: 24px;
-            height: 24px;
-            border-radius: 50%;
-            background: var(--primary);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: bold;
-            font-size: 12px;
-            flex-shrink: 0;
-        }
-
-        .empty-placeholder {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            height: 100%;
-            color: var(--text-muted);
-            font-size: 14px;
-            gap: 12px;
-        }
-
-        .empty-placeholder i {
-            font-size: 32px;
-            opacity: 0.3;
-        }
-
-        /* Animations */
-        @keyframes pulse {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.1); opacity: 0.5; }
-        }
-
-        @keyframes pulse-progress {
-            0% { background-position: 0% 50%; }
-            100% { background-position: 100% 50%; }
-        }
-
-        @keyframes slideIn {
-            from { opacity: 0; transform: translateY(-12px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; }
-            to { opacity: 1; }
-        }
-
-        /* Navigation Tabs */
-        .nav-tabs {
-            display: flex;
-            gap: 8px;
-            margin-left: 24px;
-        }
-        .nav-tab {
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            padding: 8px 16px;
-            font-size: 13.5px;
-            font-weight: 600;
-            cursor: pointer;
-            border-radius: 8px;
-            transition: all 0.2s ease;
-            font-family: 'Outfit', sans-serif;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .nav-tab.active {
-            background: rgba(6, 182, 212, 0.15);
-            color: var(--secondary);
-            border: 1px solid rgba(6, 182, 212, 0.3);
-        }
-        .nav-tab:hover:not(.active) {
-            background: rgba(255, 255, 255, 0.03);
-            color: var(--text-main);
-        }
-    </style>
+    <!-- Socket.IO & Chart.js -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
     <div class="dashboard-container">
         <!-- Top Bar -->
-        <div class="top-bar">
+        <header class="top-bar">
             <div class="logo-section">
-                <div class="logo-icon"><i class="fa-solid fa-waveform-lines"></i></div>
+                <div class="logo-icon"><i class="fa-solid fa-wave-square"></i></div>
                 <h1 class="logo-title">VibeNote AI</h1>
                 <div class="status-badge">
                     <span class="status-dot" id="statusDot"></span>
                     <span id="statusText">Disconnected</span>
                 </div>
-                <div class="nav-tabs">
-                    <button class="nav-tab active" id="tabLiveBtn"><i class="fa-solid fa-desktop"></i> Live Workspace</button>
-                    <button class="nav-tab" id="tabHistoryBtn"><i class="fa-solid fa-clock-rotate-left"></i> History</button>
+                <nav class="nav-tabs" aria-label="Primary navigation">
+                    <button class="nav-tab active" id="tabLiveBtn" type="button"><i class="fa-solid fa-desktop"></i> Live Workspace</button>
+                    <button class="nav-tab" id="tabHistoryBtn" type="button"><i class="fa-solid fa-clock-rotate-left"></i> History</button>
                     <button class="nav-tab" id="openGlossaryBtn" type="button"><i class="fa-solid fa-book"></i> Glossary</button>
-                </div>
+                </nav>
             </div>
-            
+
             <div class="controls-section">
-                <input type="url" id="meetingUrl" placeholder="Meeting URL..." value="https://meet.google.com/vibe-note-demo" style="width: 220px; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 8px 12px; border-radius: 8px; font-size: 13px; outline: none;">
-                <input type="email" id="reportEmail" placeholder="Email for report (optional)" style="width: 200px; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 8px 12px; border-radius: 8px; font-size: 13px; outline: none;">
-                
-                <select id="industrySelect">
+                <input type="url" id="meetingUrl" class="input input-url" placeholder="Meeting URL..." value="https://meet.google.com/vibe-note-demo" aria-label="Meeting URL">
+                <input type="email" id="reportEmail" class="input input-email" placeholder="Email for report (optional)" aria-label="Report email">
+
+                <select id="industrySelect" class="select" aria-label="Industry">
                     <option value="manufacturing">Manufacturing</option>
                     <option value="construction">Construction</option>
                     <option value="financial services">Financial Services</option>
                 </select>
 
-                <select id="modeSelect" title="Capture Mode">
+                <select id="modeSelect" class="select" title="Capture Mode" aria-label="Capture Mode">
                     <option value="extension">Chrome Extension</option>
                     <option value="mic">Microphone</option>
                     <option value="bot">Meeting Bot</option>
                 </select>
 
-                <button class="btn btn-primary" id="startLiveBtn"><i class="fa-solid fa-microphone"></i> Start Live Session</button>
-                <button class="btn btn-secondary" id="uploadBtn"><i class="fa-solid fa-cloud-arrow-up"></i> Upload Recording</button>
-                <button class="btn btn-danger" id="endBtn" style="display: none;"><i class="fa-solid fa-circle-stop"></i> End Meeting</button>
-                <span id="authUserBadge" style="display: none; font-size: 12px; color: var(--text-muted); padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.03);"></span>
-                <button class="btn btn-secondary" id="logoutBtn" style="display: none;"><i class="fa-solid fa-right-from-bracket"></i> Logout</button>
-                <button class="btn btn-secondary" id="openAuthBtn"><i class="fa-solid fa-user"></i> Sign In</button>
-                
+                <button class="btn btn-primary" id="startLiveBtn" type="button"><i class="fa-solid fa-microphone"></i> Start Live Session</button>
+                <button class="btn btn-secondary" id="uploadBtn" type="button"><i class="fa-solid fa-cloud-arrow-up"></i> Upload Recording</button>
+                <button class="btn btn-danger" id="endBtn" type="button" style="display: none;"><i class="fa-solid fa-circle-stop"></i> End Meeting</button>
+                <span id="authUserBadge" class="user-badge" style="display: none;"></span>
+                <button class="btn btn-secondary" id="logoutBtn" type="button" style="display: none;"><i class="fa-solid fa-right-from-bracket"></i> Logout</button>
+                <button class="btn btn-secondary" id="openAuthBtn" type="button"><i class="fa-solid fa-user"></i> Sign In</button>
+
                 <input type="file" id="audioFileInput" style="display: none;" accept="audio/*">
+            </div>
+        </header>
+
+        <!-- File Upload Progress Bar -->
+        <div class="progress-container" id="progressContainer">
+            <div class="progress-label">Uploading &amp; Processing Audio Stream (Silero VAD + Whisper AI + Gemini)...</div>
+            <div class="progress-track">
+                <div class="progress-bar-fill"></div>
             </div>
         </div>
 
-        <!-- Progress Bar -->
-        <div class="progress-container" id="progressContainer">
-            <div class="progress-bar" id="progressBar" style="width: 100%;"></div>
-        </div>
-
-        <div id="liveWorkspace">
-            <!-- Main Dashboard Grid -->
+        <!-- Live Workspace -->
+        <main id="liveWorkspace" class="live-workspace">
+            <!-- Top Grid: Transcript + Charts/Topics -->
             <div class="main-grid">
-                <!-- Left Panel: Live Transcript -->
-                <div class="panel">
+                <section class="panel" aria-label="Live Transcript">
                     <h2 class="panel-title"><i class="fa-solid fa-comment-dots"></i> Live Transcript Feed</h2>
                     <div class="transcript-feed" id="transcriptFeed">
                         <div class="empty-placeholder" id="transcriptPlaceholder">
-                            <i class="fa-solid fa-microphone-lines-slash"></i>
-                            <span>Awaiting live audio feed or recording upload...</span>
+                            <i class="fa-solid fa-ear-listen"></i>
+                            <span>Awaiting incoming audio stream or uploaded recording...</span>
                         </div>
                     </div>
-                </div>
+                </section>
 
-                <!-- Right Column Layout (Emotions & Topics) -->
                 <div class="right-layout">
-                    <!-- Top Right: Emotion Timeline Chart -->
-                    <div class="panel">
+                    <section class="panel" aria-label="Emotion Timeline">
                         <h2 class="panel-title"><i class="fa-solid fa-chart-line"></i> Emotion Timeline Dynamics</h2>
                         <div class="chart-box">
                             <canvas id="emotionTimelineChart"></canvas>
-                            <div class="empty-placeholder" id="chartPlaceholder" style="position: absolute; top:0; left:0; right:0; bottom:0; background: var(--bg-panel); z-index: 10;">
+                            <div class="empty-placeholder" id="chartPlaceholder">
                                 <i class="fa-solid fa-chart-area"></i>
                                 <span>Awaiting dialogue inputs to model metrics...</span>
                             </div>
                         </div>
-                    </div>
+                    </section>
 
-                    <!-- Bottom Right: Topic Tag Cloud -->
-                    <div class="panel">
+                    <section class="panel" aria-label="Topic Cloud">
                         <h2 class="panel-title"><i class="fa-solid fa-tags"></i> Topic Cloud Density</h2>
                         <div class="topic-box" id="topicCloud">
                             <div class="empty-placeholder" id="topicsPlaceholder">
@@ -661,57 +110,55 @@
                                 <span>No topics compiled.</span>
                             </div>
                         </div>
-                    </div>
+                    </section>
                 </div>
             </div>
 
-            <!-- Analytics Row: Speaker Breakdown & Roles + Line Insights -->
-            <div class="main-grid" style="margin-top: 20px;">
-                <div class="panel" id="speakersPanel">
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px;">
-                        <h2 class="panel-title" style="margin: 0;"><i class="fa-solid fa-users"></i> Speaker Breakdown &amp; Roles</h2>
-                        <button class="btn btn-secondary" id="suggestRolesBtn" type="button" style="padding: 5px 10px; font-size: 11.5px; display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i> Suggest Roles</button>
+            <!-- Analytics Row: Speaker Breakdown & Line Insights -->
+            <div class="analytics-row">
+                <section class="panel" id="speakersPanel" aria-label="Speaker Breakdown and Roles">
+                    <div class="panel-header">
+                        <h2 class="panel-title"><i class="fa-solid fa-users"></i> Speaker Breakdown &amp; Roles</h2>
+                        <button class="btn btn-secondary btn-sm" id="suggestRolesBtn" type="button" style="display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i> Suggest Roles</button>
                     </div>
-                    <div id="speakersTableContainer" style="overflow-x: auto;">
-                        <div class="empty-placeholder" id="speakersPlaceholder" style="min-height: 110px;">
+                    <div id="speakersTableContainer" class="table-scroll">
+                        <div class="empty-placeholder" id="speakersPlaceholder">
                             <i class="fa-solid fa-user-group"></i>
                             <span>Speaker stats and roles will appear once dialogue begins...</span>
                         </div>
                     </div>
-                </div>
+                </section>
 
-                <div class="panel" id="insightsPanel">
+                <section class="panel" id="insightsPanel" aria-label="Live Key Insights">
                     <h2 class="panel-title"><i class="fa-solid fa-lightbulb"></i> Live Key Insights</h2>
-                    <div class="transcript-feed" id="insightsFeed" style="height: 220px;">
+                    <div class="transcript-feed" id="insightsFeed">
                         <div class="empty-placeholder" id="insightsPlaceholder">
-                            <i class="fa-solid fa-sparkles"></i>
+                            <i class="fa-solid fa-wand-magic-sparkles"></i>
                             <span>Line-by-line insights will appear here...</span>
                         </div>
                     </div>
-                </div>
+                </section>
             </div>
 
             <!-- Bottom Executive Summary Report -->
-            <div class="bottom-report-panel" id="reportPanel">
-                <h2 class="panel-title" style="color: var(--secondary);"><i class="fa-solid fa-file-signature"></i> Post-Meeting Executive Summary Report</h2>
+            <section class="bottom-report-panel" id="reportPanel" aria-label="Executive Summary Report">
+                <h2 class="panel-title panel-title-accent"><i class="fa-solid fa-file-signature"></i> Post-Meeting Executive Summary Report</h2>
                 <div id="reportStructuredContainer">
                     <div class="report-grid">
-                        <!-- Summary Card -->
                         <div class="summary-content" id="reportSummary">
                             <h3>Executive Summary</h3>
-                            <p>Generating summary insights...</p>
+                            <p class="text-muted-note">Generating summary insights...</p>
                         </div>
 
-                        <!-- Decisions and Actions Card -->
                         <div>
                             <div class="decisions-box" id="reportDecisions">
                                 <h3>Decisions Recorded</h3>
-                                <p>No decisions saved.</p>
+                                <p class="text-muted-note">No decisions saved.</p>
                             </div>
 
-                            <div class="panel-title" style="font-size: 13px; margin-bottom: 8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
+                            <div class="panel-title"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
                             <div class="actions-table-wrapper">
-                                <table id="actionsTable">
+                                <table id="actionsTable" class="data-table">
                                     <thead>
                                         <tr>
                                             <th>Owner</th>
@@ -721,7 +168,7 @@
                                     </thead>
                                     <tbody id="actionsTableBody">
                                         <tr>
-                                            <td colspan="3" style="text-align: center; color: var(--text-muted);">No actions assigned yet.</td>
+                                            <td colspan="3" class="cell-center cell-muted">No actions assigned yet.</td>
                                         </tr>
                                     </tbody>
                                 </table>
@@ -729,1838 +176,168 @@
                         </div>
                     </div>
                 </div>
-            </div>
-        </div>
+            </section>
+        </main>
 
         <!-- History Workspace -->
-        <div id="historyWorkspace" style="display: none;">
-            <div class="panel" style="min-height: 500px;">
+        <section id="historyWorkspace" class="history-workspace" style="display: none;" aria-label="Meeting History">
+            <div class="panel history-panel">
                 <h2 class="panel-title"><i class="fa-solid fa-clock-rotate-left"></i> Persistent Meeting History</h2>
-                <div style="overflow-x: auto; margin-top: 15px;">
-                    <table style="width: 100%; border-collapse: collapse;">
+                <div class="table-scroll">
+                    <table class="data-table">
                         <thead>
-                            <tr style="background: rgba(255, 255, 255, 0.03);">
-                                <th style="padding: 14px; text-align: left; color: var(--text-muted);">Date &amp; Time</th>
-                                <th style="padding: 14px; text-align: left; color: var(--text-muted);">Platform</th>
-                                <th style="padding: 14px; text-align: left; color: var(--text-muted);">Industry</th>
-                                <th style="padding: 14px; text-align: left; color: var(--text-muted);">Duration</th>
-                                <th style="padding: 14px; text-align: left; color: var(--text-muted);">Sentiment</th>
-                                <th style="padding: 14px; text-align: center; color: var(--text-muted);">Actions</th>
+                            <tr>
+                                <th>Date &amp; Time</th>
+                                <th>Platform</th>
+                                <th>Industry</th>
+                                <th>Duration</th>
+                                <th>Sentiment</th>
+                                <th class="cell-center">Actions</th>
                             </tr>
                         </thead>
                         <tbody id="historyTableBody">
                             <tr>
-                                <td colspan="6" style="text-align: center; padding: 40px; color: var(--text-muted);">
-                                    <i class="fa-solid fa-spinner fa-spin" style="font-size: 24px; margin-bottom: 10px; display: block;"></i>
-                                    Loading archived meetings...
+                                <td colspan="6" class="modal-state-msg">
+                                    <i class="fa-solid fa-spinner fa-spin"></i> Loading archived meetings...
                                 </td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
             </div>
-        </div>
+        </section>
     </div>
 
     <!-- Instruction Modal -->
-    <div class="modal-overlay" id="instructionModal">
+    <div class="modal-overlay" id="instructionModal" role="dialog" aria-modal="true" aria-labelledby="instructionModalTitle">
         <div class="modal-card">
-            <h3 class="modal-title"><i class="fa-solid fa-circle-info"></i> How to Live Capture Audio</h3>
-            
+            <h3 class="modal-title" id="instructionModalTitle"><i class="fa-solid fa-circle-info"></i> How to Live Capture Audio</h3>
+
             <div class="modal-step">
                 <span class="step-number">1</span>
-                <div>
-                    <strong>Load Unpacked Extension:</strong> Make sure the VibeNote extension is loaded in your Chrome browser via <code>chrome://extensions</code>.
-                </div>
+                <div><strong>Load Unpacked Extension:</strong> Make sure the VibeNote extension is loaded in your Chrome browser via <code>chrome://extensions</code>.</div>
             </div>
 
             <div class="modal-step">
                 <span class="step-number">2</span>
-                <div>
-                    <strong>Open Meeting Page:</strong> Go to a live meeting window like Google Meet, Zoom, or Microsoft Teams.
-                </div>
+                <div><strong>Open Meeting Page:</strong> Go to a live meeting window like Google Meet, Zoom, or Microsoft Teams.</div>
             </div>
 
             <div class="modal-step">
                 <span class="step-number">3</span>
-                <div>
-                    <strong>Activate Capturing:</strong> Click on the VibeNote extension icon in your browser toolbar, select <strong>"Start Capturing"</strong>, and approve the tab audio capture pop-up!
-                </div>
+                <div><strong>Activate Capturing:</strong> Click on the VibeNote extension icon in your browser toolbar, select <strong>"Start Capturing"</strong>, and approve the tab audio capture pop-up!</div>
             </div>
 
-            <button class="btn btn-primary" id="closeModalBtn" style="width: 100%; margin-top: 10px; justify-content: center;">Got It!</button>
+            <button class="btn btn-primary input-full" id="closeModalBtn" type="button">Got It!</button>
         </div>
     </div>
 
     <!-- History Detail Modal -->
-    <div class="modal-overlay" id="historyDetailModal">
-        <div class="modal-card" style="width: 800px; max-height: 90vh; display: flex; flex-direction: column; padding: 25px;">
-            <h3 class="modal-title" id="historyDetailTitle" style="margin-bottom: 10px;"><i class="fa-solid fa-file-invoice"></i> Meeting Details</h3>
-            
-            <div class="modal-tabs" style="display: flex; gap: 8px; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-                <button class="nav-tab active" id="modalTabSummaryBtn">Executive Summary</button>
-                <button class="nav-tab" id="modalTabTranscriptBtn">Transcript</button>
+    <div class="modal-overlay" id="historyDetailModal" role="dialog" aria-modal="true" aria-labelledby="historyDetailTitle">
+        <div class="modal-card modal-card-wide">
+            <h3 class="modal-title" id="historyDetailTitle"><i class="fa-solid fa-file-invoice"></i> Meeting Details</h3>
+
+            <div class="modal-tabs">
+                <button class="nav-tab active" id="modalTabSummaryBtn" type="button">Executive Summary</button>
+                <button class="nav-tab" id="modalTabTranscriptBtn" type="button">Transcript</button>
             </div>
-            
-            <div style="flex: 1; overflow-y: auto; padding-right: 5px;">
-                <!-- Summary view -->
+
+            <div class="modal-scroll-body">
                 <div id="modalSummaryContent">
-                    <p style="color: var(--text-muted);">Loading summary...</p>
+                    <p class="modal-state-msg">Loading summary...</p>
                 </div>
-                
-                <!-- Transcript view -->
-                <div id="modalTranscriptContent" style="display: none; display: flex; flex-direction: column; gap: 10px;">
-                    <p style="color: var(--text-muted);">Loading transcript...</p>
+                <div id="modalTranscriptContent" class="modal-transcript-list" style="display: none;">
+                    <p class="modal-state-msg">Loading transcript...</p>
                 </div>
             </div>
-            
-            <button class="btn btn-secondary" id="closeHistoryDetailModalBtn" style="margin-top: 20px; align-self: flex-end;">Close</button>
+
+            <button class="btn btn-secondary modal-footer-btn" id="closeHistoryDetailModalBtn" type="button">Close</button>
         </div>
     </div>
 
     <!-- Auth Modal (Login / Register) -->
-    <div class="modal-overlay" id="authModal">
-        <div class="modal-card" style="width: 400px;">
-            <h3 class="modal-title"><i class="fa-solid fa-user-shield"></i> VibeNote Account</h3>
-            <div class="modal-tabs" style="display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
+    <div class="modal-overlay" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+        <div class="modal-card modal-card-narrow">
+            <h3 class="modal-title" id="authModalTitle"><i class="fa-solid fa-user-shield"></i> VibeNote Account</h3>
+            <div class="modal-tabs">
                 <button class="nav-tab active" id="authTabLogin" type="button">Sign In</button>
                 <button class="nav-tab" id="authTabRegister" type="button">Register</button>
             </div>
-            <form id="authForm" style="display: flex; flex-direction: column; gap: 12px;">
+            <form id="authForm" class="auth-form">
                 <div id="authNameGroup" style="display: none;">
-                    <label for="authNameInput" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Name (optional)</label>
-                    <input type="text" id="authNameInput" placeholder="Your name" style="width: 100%; box-sizing: border-box; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;">
+                    <label for="authNameInput" class="field-label">Name (optional)</label>
+                    <input type="text" id="authNameInput" class="input input-full" placeholder="Your name">
                 </div>
                 <div>
-                    <label for="authEmailInput" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Email</label>
-                    <input type="email" id="authEmailInput" required placeholder="you@company.com" style="width: 100%; box-sizing: border-box; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;">
+                    <label for="authEmailInput" class="field-label">Email</label>
+                    <input type="email" id="authEmailInput" class="input input-full" required placeholder="you@company.com">
                 </div>
                 <div>
-                    <label for="authPasswordInput" style="display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Password</label>
-                    <input type="password" id="authPasswordInput" required minlength="6" placeholder="At least 6 characters" style="width: 100%; box-sizing: border-box; background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;">
+                    <label for="authPasswordInput" class="field-label">Password</label>
+                    <input type="password" id="authPasswordInput" class="input input-full" required minlength="6" placeholder="At least 6 characters">
                 </div>
-                <div id="authErrorMsg" style="display: none; color: var(--emo-negative); font-size: 12.5px;"></div>
-                <button class="btn btn-primary" id="authSubmitBtn" type="submit" style="width: 100%; justify-content: center;">Sign In</button>
+                <div id="authErrorMsg" class="auth-error"></div>
+                <button class="btn btn-primary input-full" id="authSubmitBtn" type="submit">Sign In</button>
             </form>
         </div>
     </div>
 
     <!-- Custom Industry Glossary Modal -->
-    <div class="modal-overlay" id="glossaryModal">
-        <div class="modal-card" style="width: 760px; max-height: 90vh; display: flex; flex-direction: column; padding: 24px;">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px;">
-                <h3 class="modal-title" style="margin: 0;"><i class="fa-solid fa-book"></i> Industry Jargon Glossary</h3>
-                <select id="glossaryIndustrySelect" style="background: var(--bg-panel-alt); border: 1px solid var(--border); color: var(--text-main); padding: 7px 10px; border-radius: 8px; font-size: 13px;">
+    <div class="modal-overlay" id="glossaryModal" role="dialog" aria-modal="true" aria-labelledby="glossaryModalTitle">
+        <div class="modal-card modal-card-wide">
+            <div class="modal-header">
+                <h3 class="modal-title" id="glossaryModalTitle"><i class="fa-solid fa-book"></i> Industry Jargon Glossary</h3>
+                <select id="glossaryIndustrySelect" class="select" aria-label="Glossary Industry">
                     <option value="manufacturing">Manufacturing</option>
                     <option value="construction">Construction</option>
                     <option value="financial_services">Financial Services</option>
                 </select>
             </div>
 
-            <form id="glossaryForm" style="display: grid; grid-template-columns: 1fr 1.2fr 2fr auto; gap: 8px; align-items: end; margin-bottom: 14px; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 10px; border: 1px solid var(--border);">
+            <form id="glossaryForm" class="glossary-form">
                 <input type="hidden" id="glossaryEditId" value="">
                 <div>
-                    <label for="glossaryTermInput" style="display:block;font-size:11px;color:var(--text-muted);margin-bottom:4px;">Term / Acronym</label>
-                    <input type="text" id="glossaryTermInput" required placeholder="e.g. QMS" style="width:100%;box-sizing:border-box;background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:7px 10px;border-radius:7px;font-size:12.5px;">
+                    <label for="glossaryTermInput" class="field-label">Term / Acronym</label>
+                    <input type="text" id="glossaryTermInput" class="input input-sm input-full" required placeholder="e.g. QMS">
                 </div>
                 <div>
-                    <label for="glossaryFullFormInput" style="display:block;font-size:11px;color:var(--text-muted);margin-bottom:4px;">Full Form (optional)</label>
-                    <input type="text" id="glossaryFullFormInput" placeholder="Quality Management System" style="width:100%;box-sizing:border-box;background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:7px 10px;border-radius:7px;font-size:12.5px;">
+                    <label for="glossaryFullFormInput" class="field-label">Full Form (optional)</label>
+                    <input type="text" id="glossaryFullFormInput" class="input input-sm input-full" placeholder="Quality Management System">
                 </div>
                 <div>
-                    <label for="glossaryDefInput" style="display:block;font-size:11px;color:var(--text-muted);margin-bottom:4px;">Plain English Definition</label>
-                    <input type="text" id="glossaryDefInput" required placeholder="Simple explanation shown in tooltips..." style="width:100%;box-sizing:border-box;background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:7px 10px;border-radius:7px;font-size:12.5px;">
+                    <label for="glossaryDefInput" class="field-label">Plain English Definition</label>
+                    <input type="text" id="glossaryDefInput" class="input input-sm input-full" required placeholder="Simple explanation shown in tooltips...">
                 </div>
-                <div style="display:flex;gap:6px;">
-                    <button class="btn btn-primary" id="glossarySaveBtn" type="submit" style="padding:7px 12px;font-size:12px;">Add Term</button>
-                    <button class="btn btn-secondary" id="glossaryCancelEditBtn" type="button" style="display:none;padding:7px 10px;font-size:12px;">Cancel</button>
+                <div class="glossary-form-actions">
+                    <button class="btn btn-primary btn-sm" id="glossarySaveBtn" type="submit">Add Term</button>
+                    <button class="btn btn-secondary btn-sm" id="glossaryCancelEditBtn" type="button" style="display: none;">Cancel</button>
                 </div>
             </form>
-            <div id="glossaryStatusMsg" style="display:none;font-size:12px;margin-bottom:10px;"></div>
+            <div id="glossaryStatusMsg" class="glossary-status"></div>
 
-            <div style="flex: 1; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px;">
-                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px;">
+            <div class="glossary-table-wrap">
+                <table class="data-table">
                     <thead>
-                        <tr style="background: rgba(255,255,255,0.03); text-align: left; color: var(--text-muted);">
-                            <th style="padding: 9px 10px;">Term</th>
-                            <th style="padding: 9px 10px;">Full Form</th>
-                            <th style="padding: 9px 10px;">Definition</th>
-                            <th style="padding: 9px 10px;">Source</th>
-                            <th style="padding: 9px 10px; text-align: right;">Actions</th>
+                        <tr>
+                            <th>Term</th>
+                            <th>Full Form</th>
+                            <th>Definition</th>
+                            <th>Source</th>
+                            <th class="cell-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody id="glossaryTableBody">
-                        <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">Loading glossary...</td></tr>
+                        <tr><td colspan="5" class="modal-state-msg">Loading glossary...</td></tr>
                     </tbody>
                 </table>
             </div>
 
-            <button class="btn btn-secondary" id="closeGlossaryModalBtn" type="button" style="margin-top: 14px; align-self: flex-end;">Close</button>
+            <button class="btn btn-secondary modal-footer-btn" id="closeGlossaryModalBtn" type="button">Close</button>
         </div>
     </div>
 
     <div id="floatingJargonTooltip" role="tooltip"></div>
 
-    <script>
-        // State variables
-        let currentSessionId = null;
-        let isLiveActive = false;
-        let currentUser = null;
-        let authMode = 'login';
-        let timelineChart = null;
-        let speakerData = {}; // Maps speaker name -> array of emotion scores
-        let timestamps = []; // Timeline x-axis labels
-        let linesCount = 0;
-        let micStream = null;
-        let micRecorder = null;
-        let micCycleTimer = null;
-        let isMicCapturing = false;
-
-        // Tab and History Elements
-        const tabLiveBtn = document.getElementById('tabLiveBtn');
-        const tabHistoryBtn = document.getElementById('tabHistoryBtn');
-        const liveWorkspace = document.getElementById('liveWorkspace');
-        const historyWorkspace = document.getElementById('historyWorkspace');
-        const historyTableBody = document.getElementById('historyTableBody');
-
-        // Base URL: relative when served by Flask, localhost fallback only if opened via file://
-        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
-
-        // Socket.IO connection (initialized after authentication)
-        let socket = null;
-
-        const statusDot = document.getElementById('statusDot');
-        const statusText = document.getElementById('statusText');
-        const startLiveBtn = document.getElementById('startLiveBtn');
-        const endBtn = document.getElementById('endBtn');
-        const uploadBtn = document.getElementById('uploadBtn');
-        const audioFileInput = document.getElementById('audioFileInput');
-        const progressContainer = document.getElementById('progressContainer');
-        const transcriptFeed = document.getElementById('transcriptFeed');
-        const transcriptPlaceholder = document.getElementById('transcriptPlaceholder');
-        const chartPlaceholder = document.getElementById('chartPlaceholder');
-        const topicsPlaceholder = document.getElementById('topicsPlaceholder');
-        const topicCloud = document.getElementById('topicCloud');
-        const reportPanel = document.getElementById('reportPanel');
-        const speakersTableContainer = document.getElementById('speakersTableContainer');
-        const suggestRolesBtn = document.getElementById('suggestRolesBtn');
-        const insightsFeed = document.getElementById('insightsFeed');
-        let lastActiveMeetingId = null;
-        let currentSpeakerRoles = {};
-
-        function escapeHtml(val) {
-            return String(val == null ? '' : val)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
-        }
-
-        function formatTalkDuration(seconds) {
-            const total = Math.max(0, Math.round(Number(seconds) || 0));
-            const mins = Math.floor(total / 60);
-            const secs = total % 60;
-            return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-        }
-
-        function parseUtcTimestamp(ts) {
-            if (!ts) return null;
-            const s = String(ts).trim();
-            const hasTz = /([zZ]|[+\-]\d{2}:?\d{2})$/.test(s);
-            const d = new Date(hasTz ? s : s + 'Z');
-            return isNaN(d.getTime()) ? null : d;
-        }
-
-        function renderEnrichedText(rawText, jargonTerms) {
-            let safe = escapeHtml(rawText || '');
-            if (Array.isArray(jargonTerms) && jargonTerms.length > 0) {
-                jargonTerms.forEach(jt => {
-                    if (!jt || !jt.term) return;
-                    const safeTerm = escapeHtml(jt.term);
-                    const escapedRegex = safeTerm.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-                    const regex = new RegExp(`\\b(${escapedRegex})\\b`, 'gi');
-                    const safeTooltip = escapeHtml(jt.plain_english || '');
-                    safe = safe.replace(regex, `<span class="jargon-highlight" tabindex="0" data-tooltip="${safeTooltip}" title="${safeTooltip}">$1</span>`);
-                });
-            }
-            return safe;
-        }
-
-        const floatingJargonTooltip = document.getElementById('floatingJargonTooltip');
-        function showJargonTooltip(target) {
-            if (!target || !floatingJargonTooltip) return;
-            const text = target.getAttribute('data-tooltip');
-            if (!text) return;
-            floatingJargonTooltip.textContent = text;
-            floatingJargonTooltip.style.display = 'block';
-            const rect = target.getBoundingClientRect();
-            const ttRect = floatingJargonTooltip.getBoundingClientRect();
-            let left = rect.left + (rect.width / 2) - (ttRect.width / 2);
-            left = Math.max(8, Math.min(left, window.innerWidth - ttRect.width - 8));
-            let top = rect.top - ttRect.height - 8;
-            if (top < 8) {
-                top = Math.min(window.innerHeight - ttRect.height - 8, rect.bottom + 8);
-            }
-            floatingJargonTooltip.style.left = `${Math.round(left)}px`;
-            floatingJargonTooltip.style.top = `${Math.round(top)}px`;
-        }
-        function hideJargonTooltip() {
-            if (floatingJargonTooltip) {
-                floatingJargonTooltip.style.display = 'none';
-            }
-        }
-        document.addEventListener('mouseover', (e) => {
-            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
-            if (target) showJargonTooltip(target);
-        });
-        document.addEventListener('mouseout', (e) => {
-            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
-            if (target) hideJargonTooltip();
-        });
-        document.addEventListener('focusin', (e) => {
-            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
-            if (target) showJargonTooltip(target);
-        });
-        document.addEventListener('focusout', (e) => {
-            const target = e.target.closest ? e.target.closest('.jargon-highlight') : null;
-            if (target) hideJargonTooltip();
-        });
-
-        const glossaryModal = document.getElementById('glossaryModal');
-        const openGlossaryBtn = document.getElementById('openGlossaryBtn');
-        const closeGlossaryModalBtn = document.getElementById('closeGlossaryModalBtn');
-        const glossaryIndustrySelect = document.getElementById('glossaryIndustrySelect');
-        const glossaryForm = document.getElementById('glossaryForm');
-        const glossaryEditId = document.getElementById('glossaryEditId');
-        const glossaryTermInput = document.getElementById('glossaryTermInput');
-        const glossaryFullFormInput = document.getElementById('glossaryFullFormInput');
-        const glossaryDefInput = document.getElementById('glossaryDefInput');
-        const glossarySaveBtn = document.getElementById('glossarySaveBtn');
-        const glossaryCancelEditBtn = document.getElementById('glossaryCancelEditBtn');
-        const glossaryStatusMsg = document.getElementById('glossaryStatusMsg');
-        const glossaryTableBody = document.getElementById('glossaryTableBody');
-
-        function resetGlossaryForm() {
-            glossaryEditId.value = '';
-            glossaryTermInput.value = '';
-            glossaryFullFormInput.value = '';
-            glossaryDefInput.value = '';
-            glossarySaveBtn.textContent = 'Add Term';
-            glossaryCancelEditBtn.style.display = 'none';
-        }
-
-        function setGlossaryStatus(msg, isError = false) {
-            if (!msg) {
-                glossaryStatusMsg.style.display = 'none';
-                glossaryStatusMsg.textContent = '';
-                return;
-            }
-            glossaryStatusMsg.textContent = msg;
-            glossaryStatusMsg.style.color = isError ? 'var(--emo-negative)' : 'var(--emo-positive)';
-            glossaryStatusMsg.style.display = 'block';
-        }
-
-        async function loadGlossaryEntries() {
-            const industry = glossaryIndustrySelect.value;
-            glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">Loading glossary...</td></tr>`;
-            try {
-                const res = await fetch(`${API_BASE}/api/glossary?industry=${encodeURIComponent(industry)}`, { credentials: 'include' });
-                if (res.status === 401) {
-                    applyLoggedOutState();
-                    return;
-                }
-                const data = await res.json();
-                if (!res.ok || !Array.isArray(data.terms)) {
-                    glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--emo-negative);">Failed to load glossary terms.</td></tr>`;
-                    return;
-                }
-                if (data.terms.length === 0) {
-                    glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">No terms defined for this vertical.</td></tr>`;
-                    return;
-                }
-                glossaryTableBody.innerHTML = '';
-                data.terms.forEach((entry) => {
-                    const tr = document.createElement('tr');
-                    const badge = entry.is_custom
-                        ? `<span class="emo-badge emo-enthusiastic" style="margin:0;">${entry.overrides_default ? 'Override' : 'Custom'}</span>`
-                        : `<span class="emo-badge emo-neutral" style="margin:0;">Default</span>`;
-                    const actionsHtml = entry.is_custom
-                        ? `<button type="button" class="btn btn-secondary glossary-edit-btn" style="padding:4px 8px;font-size:11px;margin-right:4px;">Edit</button>
-                           <button type="button" class="btn btn-danger glossary-delete-btn" style="padding:4px 8px;font-size:11px;">Delete</button>`
-                        : `<button type="button" class="btn btn-secondary glossary-override-btn" style="padding:4px 8px;font-size:11px;">Customize</button>`;
-                    tr.innerHTML = `
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);font-weight:600;color:var(--secondary);">${escapeHtml(entry.term)}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${escapeHtml(entry.full_form)}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);color:#cbd5e1;">${escapeHtml(entry.plain_english)}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${badge}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;">${actionsHtml}</td>`;
-                    if (entry.is_custom) {
-                        tr.querySelector('.glossary-edit-btn').addEventListener('click', () => {
-                            glossaryEditId.value = String(entry.id);
-                            glossaryTermInput.value = entry.term;
-                            glossaryFullFormInput.value = entry.full_form;
-                            glossaryDefInput.value = entry.plain_english;
-                            glossarySaveBtn.textContent = 'Save Changes';
-                            glossaryCancelEditBtn.style.display = 'inline-flex';
-                            setGlossaryStatus('');
-                        });
-                        tr.querySelector('.glossary-delete-btn').addEventListener('click', async () => {
-                            try {
-                                const delRes = await fetch(`${API_BASE}/api/glossary/${entry.id}`, {
-                                    method: 'DELETE',
-                                    credentials: 'include'
-                                });
-                                if (delRes.ok) {
-                                    if (glossaryEditId.value === String(entry.id)) resetGlossaryForm();
-                                    setGlossaryStatus(`Deleted '${entry.term}'.`);
-                                    await loadGlossaryEntries();
-                                }
-                            } catch (err) {
-                                setGlossaryStatus('Failed to delete term.', true);
-                            }
-                        });
-                    } else {
-                        tr.querySelector('.glossary-override-btn').addEventListener('click', () => {
-                            resetGlossaryForm();
-                            glossaryTermInput.value = entry.term;
-                            glossaryFullFormInput.value = entry.full_form;
-                            glossaryDefInput.value = entry.plain_english;
-                            setGlossaryStatus(`Editing a custom override for '${entry.term}'.`);
-                        });
-                    }
-                    glossaryTableBody.appendChild(tr);
-                });
-            } catch (err) {
-                glossaryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--emo-negative);">Could not reach server.</td></tr>`;
-            }
-        }
-
-        openGlossaryBtn.addEventListener('click', () => {
-            if (!currentUser) {
-                authModal.classList.add('active');
-                return;
-            }
-            const activeInd = (document.getElementById('industrySelect').value || 'manufacturing').replace(' ', '_');
-            glossaryIndustrySelect.value = activeInd;
-            resetGlossaryForm();
-            setGlossaryStatus('');
-            glossaryModal.classList.add('active');
-            loadGlossaryEntries();
-        });
-        closeGlossaryModalBtn.addEventListener('click', () => {
-            glossaryModal.classList.remove('active');
-        });
-        glossaryIndustrySelect.addEventListener('change', () => {
-            resetGlossaryForm();
-            setGlossaryStatus('');
-            loadGlossaryEntries();
-        });
-        glossaryCancelEditBtn.addEventListener('click', () => {
-            resetGlossaryForm();
-            setGlossaryStatus('');
-        });
-        glossaryForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const editId = glossaryEditId.value.trim();
-            const payload = {
-                industry: glossaryIndustrySelect.value,
-                term: glossaryTermInput.value.trim(),
-                full_form: glossaryFullFormInput.value.trim() || glossaryTermInput.value.trim(),
-                plain_english: glossaryDefInput.value.trim()
-            };
-            const url = editId ? `${API_BASE}/api/glossary/${editId}` : `${API_BASE}/api/glossary`;
-            const method = editId ? 'PUT' : 'POST';
-            try {
-                const res = await fetch(url, {
-                    method,
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify(payload)
-                });
-                const data = await res.json();
-                if (!res.ok || data.status === 'error') {
-                    setGlossaryStatus(data.message || 'Could not save term.', true);
-                    return;
-                }
-                resetGlossaryForm();
-                setGlossaryStatus(editId ? `Updated '${payload.term}'.` : `Added '${payload.term}'.`);
-                await loadGlossaryEntries();
-            } catch (err) {
-                setGlossaryStatus('Could not save term.', true);
-            }
-        });
-        const authModal = document.getElementById('authModal');
-        const authForm = document.getElementById('authForm');
-        const authTabLogin = document.getElementById('authTabLogin');
-        const authTabRegister = document.getElementById('authTabRegister');
-        const authNameGroup = document.getElementById('authNameGroup');
-        const authNameInput = document.getElementById('authNameInput');
-        const authEmailInput = document.getElementById('authEmailInput');
-        const authPasswordInput = document.getElementById('authPasswordInput');
-        const authErrorMsg = document.getElementById('authErrorMsg');
-        const authSubmitBtn = document.getElementById('authSubmitBtn');
-        const authUserBadge = document.getElementById('authUserBadge');
-        const logoutBtn = document.getElementById('logoutBtn');
-        const openAuthBtn = document.getElementById('openAuthBtn');
-
-        function setAuthMode(mode) {
-            authMode = mode;
-            authErrorMsg.style.display = 'none';
-            if (mode === 'register') {
-                authTabRegister.classList.add('active');
-                authTabLogin.classList.remove('active');
-                authNameGroup.style.display = 'block';
-                authSubmitBtn.textContent = 'Create Account';
-            } else {
-                authTabLogin.classList.add('active');
-                authTabRegister.classList.remove('active');
-                authNameGroup.style.display = 'none';
-                authSubmitBtn.textContent = 'Sign In';
-            }
-        }
-
-        authTabLogin.addEventListener('click', () => setAuthMode('login'));
-        authTabRegister.addEventListener('click', () => setAuthMode('register'));
-        openAuthBtn.addEventListener('click', () => {
-            setAuthMode('login');
-            authModal.classList.add('active');
-        });
-
-        function applyAuthenticatedUser(user) {
-            currentUser = user;
-            authModal.classList.remove('active');
-            authUserBadge.textContent = user.email;
-            authUserBadge.style.display = 'inline-block';
-            logoutBtn.style.display = 'inline-flex';
-            openAuthBtn.style.display = 'none';
-            const reportEmailEl = document.getElementById('reportEmail');
-            if (reportEmailEl && !reportEmailEl.value) {
-                reportEmailEl.value = user.email;
-            }
-            connectDashboardSocket();
-            loadHistory();
-        }
-
-        function applyLoggedOutState() {
-            currentUser = null;
-            if (socket) {
-                socket.disconnect();
-            }
-            resetLiveControls();
-            resetDashboard();
-            authUserBadge.style.display = 'none';
-            logoutBtn.style.display = 'none';
-            openAuthBtn.style.display = 'inline-flex';
-            document.getElementById('reportEmail').value = '';
-            statusDot.className = 'status-dot';
-            statusText.textContent = 'Sign In Required';
-            historyTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:40px;color:var(--text-muted);">Sign in to view your meeting history.</td></tr>`;
-            authModal.classList.add('active');
-        }
-
-        authForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            authErrorMsg.style.display = 'none';
-            const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-            const payload = {
-                email: authEmailInput.value.trim(),
-                password: authPasswordInput.value,
-            };
-            if (authMode === 'register') {
-                payload.name = authNameInput.value.trim();
-            }
-            try {
-                const res = await fetch(`${API_BASE}${endpoint}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify(payload),
-                });
-                const data = await res.json();
-                if (res.status === 401) {
-                    applyLoggedOutState();
-                    return;
-                }
-                if (!res.ok || data.status === 'error') {
-                    authErrorMsg.textContent = data.message || 'Authentication failed.';
-                    authErrorMsg.style.display = 'block';
-                    return;
-                }
-                authPasswordInput.value = '';
-                applyAuthenticatedUser(data.user);
-            } catch (err) {
-                authErrorMsg.textContent = 'Could not reach server.';
-                authErrorMsg.style.display = 'block';
-            }
-        });
-
-        logoutBtn.addEventListener('click', async () => {
-            try {
-                await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' });
-            } catch (e) {}
-            applyLoggedOutState();
-        });
-
-        function connectDashboardSocket() {
-            if (socket) {
-                if (!socket.connected) socket.connect();
-                return;
-            }
-            socket = io(API_BASE || undefined, { withCredentials: true });
-
-            socket.on('connect', () => {
-                console.log("Connected to VibeNote Socket Server!");
-                statusDot.className = 'status-dot active';
-                if (isLiveActive && currentSessionId) {
-                    socket.emit('join_room', { meeting_id: currentSessionId });
-                    socket.emit('join_session', { session_id: currentSessionId });
-                } else {
-                    statusText.textContent = "Connected";
-                    syncActiveExtensionSession();
-                }
-            });
-
-            socket.on('disconnect', () => {
-                console.log("Disconnected from VibeNote Socket Server!");
-                statusDot.className = 'status-dot';
-                statusText.textContent = currentUser ? "Disconnected" : "Sign In Required";
-            });
-
-            socket.on('auth_error', (data) => {
-                showToastNotification({ type: 'error', title: 'Authentication Error', message: data?.message || 'Unauthorized socket action.' });
-            });
-
-            socket.on('session_started', (data) => {
-                if (data && data.mode === 'extension' && !isLiveActive && !currentSessionId) {
-                    console.log("Extension started a shared session:", data.session_id);
-                    attachToSharedSession(data);
-                }
-            });
-
-            socket.on('session_ended', (data) => {
-                if (data && currentSessionId && (data.session_id === currentSessionId || data.meeting_id === currentSessionId)) {
-                    console.log("Shared session ended:", currentSessionId);
-                    resetLiveControls();
-                }
-            });
-
-            socket.on('transcript_line', (data) => {
-                console.log("Received transcript line:", data);
-                appendTranscriptBubble(data);
-                appendInsightCard(data);
-                updateTimelineChartData(data);
-            });
-
-            socket.on('speaker_stats_update', (data) => {
-                if (data && Array.isArray(data.speaker_stats)) {
-                    if (data.speaker_roles) currentSpeakerRoles = data.speaker_roles;
-                    renderSpeakerStatsPanel(data.speaker_stats, data.meeting_id || currentSessionId || lastActiveMeetingId);
-                }
-            });
-
-            socket.on('topics_update', (topics) => {
-                console.log("Received topics update:", topics);
-                renderTopicCloud(topics);
-            });
-
-            socket.on('final_report', (data) => {
-                console.log("Received final report compilation:", data);
-                renderFinalReport(data);
-                progressContainer.style.display = 'none';
-                if (isLiveActive) {
-                    resetLiveControls();
-                }
-            });
-
-            socket.on('bot_notification', (data) => {
-                showToastNotification(data);
-                if (data && data.type === 'blocked') {
-                    statusText.textContent = 'Bot Blocked';
-                }
-            });
-
-            socket.on('bot_error', (data) => {
-                showToastNotification({ type: 'error', title: 'Meeting Bot Error', message: data.error || 'Bot failed.' });
-                if (isLiveActive) {
-                    statusText.textContent = 'Bot Error';
-                }
-            });
-
-            socket.on('upload_progress', (data) => {
-                if (!data || !data.message) return;
-                if (data.stage === 'diarization_warning') {
-                    showToastNotification({ type: 'lobby_timeout', title: 'Speaker Diarization Notice', message: data.message });
-                } else if (data.stage === 'complete') {
-                    statusText.textContent = socket && socket.connected ? 'Connected' : 'Disconnected';
-                } else {
-                    statusText.textContent = data.message;
-                }
-            });
-
-            socket.on('processing_warning', (data) => {
-                console.warn("Processing warning:", data);
-                showWarningBanner(data.message || "Audio processing is behind.");
-            });
-        }
-
-        async function attachToSharedSession(session) {
-            if (!session || (!session.session_id && !session.meeting_id)) return;
-            const sid = session.session_id || session.meeting_id;
-            if (currentSessionId === sid && isLiveActive) return;
-
-            resetDashboard();
-            currentSessionId = sid;
-            isLiveActive = true;
-            socket.emit('join_room', { meeting_id: currentSessionId });
-            socket.emit('join_session', { session_id: currentSessionId });
-
-            statusDot.className = 'status-dot active';
-            statusText.textContent = `Live (${session.platform || 'Chrome Extension'})`;
-            startLiveBtn.style.display = 'none';
-            uploadBtn.style.display = 'none';
-            endBtn.style.display = 'inline-flex';
-
-            // Backfill any lines already transcribed before dashboard joined
-            try {
-                const stateRes = await fetch(`${API_BASE}/api/state/${currentSessionId}`);
-                if (stateRes.ok) {
-                    const stateData = await stateRes.json();
-                    if (Array.isArray(stateData.transcript) && stateData.transcript.length > 0) {
-                        stateData.transcript.forEach(line => {
-                            appendTranscriptBubble(line);
-                            appendInsightCard(line);
-                            updateTimelineChartData(line);
-                        });
-                    }
-                    if (Array.isArray(stateData.topics) && stateData.topics.length > 0) {
-                        renderTopicCloud(stateData.topics);
-                    }
-                }
-            } catch (err) {
-                console.warn("Could not backfill active session state:", err);
-            }
-        }
-
-        async function syncActiveExtensionSession() {
-            if (isLiveActive || currentSessionId) return;
-            try {
-                const res = await fetch(`${API_BASE}/api/sessions/active`);
-                if (!res.ok) return;
-                const data = await res.json();
-                if (data.extension_session) {
-                    console.log("Attaching dashboard to active extension session:", data.extension_session.session_id);
-                    await attachToSharedSession(data.extension_session);
-                }
-            } catch (err) {
-                console.warn("Failed to query active sessions:", err);
-            }
-        }
-
-        function resetLiveControls() {
-            stopMicCapture();
-            endBtn.disabled = false;
-            endBtn.style.display = 'none';
-            endBtn.innerHTML = `<i class="fa-solid fa-circle-stop"></i> End Meeting`;
-            startLiveBtn.style.display = 'inline-flex';
-            uploadBtn.style.display = 'inline-flex';
-
-            statusDot.className = socket && socket.connected ? 'status-dot active' : 'status-dot';
-            statusText.textContent = socket && socket.connected ? "Connected" : (currentUser ? "Disconnected" : "Sign In Required");
-            isLiveActive = false;
-            currentSessionId = null;
-        }
-
-        function showToastNotification(data) {
-            let container = document.getElementById('toast-container');
-            if (!container) {
-                container = document.createElement('div');
-                container.id = 'toast-container';
-                container.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:10px;max-width:380px;';
-                document.body.appendChild(container);
-            }
-            const toast = document.createElement('div');
-            toast.style.cssText = 'background:rgba(30,41,59,0.92);border-left:4px solid #3b82f6;border-radius:6px;padding:12px 14px;color:#f1f5f9;font-size:13px;box-shadow:0 8px 20px rgba(0,0,0,0.35);';
-            if (data.type === 'error' || data.type === 'bot_abandoned') toast.style.borderLeftColor = '#ef4444';
-            else if (data.type === 'lobby_timeout') toast.style.borderLeftColor = '#eab308';
-            else if (data.type === 'admitted') toast.style.borderLeftColor = '#22c55e';
-            const title = escapeHtml(data.title || 'VibeNote');
-            const msg = escapeHtml(data.message || '');
-            toast.innerHTML = `<strong style="display:block;margin-bottom:2px;">${title}</strong><span>${msg}</span>`;
-            container.appendChild(toast);
-            setTimeout(() => toast.remove(), 8000);
-        }
-
-        function showWarningBanner(message) {
-            let banner = document.getElementById('processingWarningBanner');
-            if (!banner) {
-                banner = document.createElement('div');
-                banner.id = 'processingWarningBanner';
-                banner.style.cssText = 'position:fixed;top:16px;right:16px;z-index:9999;background:rgba(245,158,11,0.18);border:1px solid #f59e0b;color:#fde68a;padding:10px 14px;border-radius:8px;font-size:13px;font-weight:600;backdrop-filter:blur(8px);';
-                document.body.appendChild(banner);
-            }
-            banner.textContent = message;
-            banner.style.display = 'block';
-            clearTimeout(banner._hideTimer);
-            banner._hideTimer = setTimeout(() => {
-                banner.style.display = 'none';
-            }, 6000);
-        }
-
-        function startMicCaptureCycle() {
-            if (!isMicCapturing || !micStream || !currentSessionId) return;
-            const recorder = new MediaRecorder(micStream, { mimeType: 'audio/webm' });
-            const chunks = [];
-            micRecorder = recorder;
-
-            recorder.ondataavailable = (event) => {
-                if (event.data && event.data.size > 0) {
-                    chunks.push(event.data);
-                }
-            };
-
-            recorder.onstop = () => {
-                if (chunks.length > 0 && currentSessionId && socket && socket.connected) {
-                    const blob = new Blob(chunks, { type: 'audio/webm' });
-                    if (blob.size > 0) {
-                        const reader = new FileReader();
-                        reader.onloadend = () => {
-                            const base64Audio = (reader.result || '').split(',')[1];
-                            if (base64Audio && currentSessionId) {
-                                socket.emit('audio_chunk', {
-                                    session_id: currentSessionId,
-                                    chunk: base64Audio,
-                                    speaker: 'You'
-                                });
-                            }
-                        };
-                        reader.readAsDataURL(blob);
-                    }
-                }
-                if (!isMicCapturing && micStream) {
-                    micStream.getTracks().forEach(t => t.stop());
-                    micStream = null;
-                }
-            };
-
-            recorder.start();
-            micCycleTimer = setTimeout(() => {
-                if (recorder.state !== 'inactive') {
-                    recorder.stop();
-                }
-                if (isMicCapturing) {
-                    startMicCaptureCycle();
-                }
-            }, 5000);
-        }
-
-        function stopMicCapture() {
-            isMicCapturing = false;
-            if (micCycleTimer) {
-                clearTimeout(micCycleTimer);
-                micCycleTimer = null;
-            }
-            if (micRecorder && micRecorder.state !== 'inactive') {
-                micRecorder.stop();
-            } else if (micStream) {
-                micStream.getTracks().forEach(t => t.stop());
-                micStream = null;
-            }
-        }
-
-        // Button Click Handlers
-
-        // Start Live Capture (extension, mic, or bot mode)
-        startLiveBtn.addEventListener('click', async () => {
-            const industry = document.getElementById('industrySelect').value;
-            const mode = document.getElementById('modeSelect').value;
-            const meetingUrl = document.getElementById('meetingUrl').value || window.location.href;
-            const reportEmail = document.getElementById('reportEmail').value || null;
-            
-            // Create active meeting session on backend
-            try {
-                const res = await fetch(`${API_BASE}/api/join`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url: meetingUrl, industry: industry, email: reportEmail, mode: mode })
-                });
-                const data = await res.json();
-                if (res.status === 401) {
-                    applyLoggedOutState();
-                    return;
-                }
-                if (!res.ok || data.status === 'error') {
-                    showToastNotification({ type: 'error', title: 'Session Error', message: data.message || 'Failed to start session' });
-                    return;
-                }
-                
-                if (data.meeting_id) {
-                    resetDashboard();
-                    currentSessionId = data.meeting_id;
-                    socket.emit('join_room', { meeting_id: currentSessionId });
-                    socket.emit('join_session', { session_id: currentSessionId });
-                    console.log("Session Joined:", currentSessionId, "mode:", mode);
-                    
-                    isLiveActive = true;
-                    statusDot.className = 'status-dot active';
-                    statusText.textContent = `Live (${data.platform})`;
-                    
-                    startLiveBtn.style.display = 'none';
-                    uploadBtn.style.display = 'none';
-                    endBtn.style.display = 'inline-flex';
-                    
-                    if (mode === 'mic') {
-                        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                            showToastNotification({ type: 'error', title: 'Microphone Unavailable', message: 'Microphone capture is not supported in this browser context.' });
-                            endBtn.click();
-                            return;
-                        }
-                        try {
-                            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                            isMicCapturing = true;
-                            startMicCaptureCycle();
-                        } catch (micErr) {
-                            console.error("Microphone access denied:", micErr);
-                            const errMsg = micErr && (micErr.name === 'NotAllowedError' || micErr.name === 'PermissionDeniedError')
-                                ? 'Microphone permission was denied. Please allow microphone access in your browser settings and try again.'
-                                : micErr && micErr.name === 'NotFoundError'
-                                    ? 'No microphone device was found on this system.'
-                                    : `Could not access microphone: ${micErr.message || micErr}`;
-                            showToastNotification({ type: 'error', title: 'Microphone Error', message: errMsg });
-                            statusText.textContent = 'Microphone Denied';
-                            // End the empty backend session cleanly without showing a fake report
-                            const sidToClose = currentSessionId;
-                            resetLiveControls();
-                            if (sidToClose) {
-                                fetch(`${API_BASE}/api/end`, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ session_id: sidToClose })
-                                }).catch(() => {});
-                            }
-                        }
-                    } else if (mode === 'extension') {
-                        // Show modal instruction for Chrome extension
-                        document.getElementById('instructionModal').classList.add('active');
-                    }
-                }
-            } catch (err) {
-                console.error("Failed to start session on backend:", err);
-                showToastNotification({ type: 'error', title: 'Connection Error', message: 'Failed to connect to backend server.' });
-            }
-        });
-
-        // Close Instructions Modal
-        document.getElementById('closeModalBtn').addEventListener('click', () => {
-            document.getElementById('instructionModal').classList.remove('active');
-        });
-
-        // End Meeting Action
-        endBtn.addEventListener('click', async () => {
-            if (!currentSessionId) return;
-            
-            stopMicCapture();
-            endBtn.disabled = true;
-            endBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Finalizing...`;
-            
-            try {
-                const res = await fetch(`${API_BASE}/api/end`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: currentSessionId })
-                });
-                const data = await res.json();
-                
-                renderFinalReport(data);
-            } catch (err) {
-                console.error("Failed to end session:", err);
-            } finally {
-                resetLiveControls();
-            }
-        });
-
-        // Upload Trigger
-        uploadBtn.addEventListener('click', () => {
-            audioFileInput.click();
-        });
-
-        audioFileInput.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-
-            const industry = document.getElementById('industrySelect').value;
-            const reportEmail = document.getElementById('reportEmail').value.trim();
-            const formData = new FormData();
-            formData.append('file', file);
-            formData.append('industry', industry);
-            if (reportEmail) {
-                formData.append('email', reportEmail);
-            }
-
-            // Clean UI
-            resetDashboard();
-            progressContainer.style.display = 'block';
-
-            try {
-                const res = await fetch(`${API_BASE}/api/upload`, {
-                    method: 'POST',
-                    body: formData
-                });
-                const data = await res.json();
-                
-                if (data.session_id) {
-                    currentSessionId = data.session_id;
-                    socket.emit('join_room', { meeting_id: currentSessionId });
-                    socket.emit('join_session', { session_id: currentSessionId });
-                    console.log("Joined socket room for file upload processing:", currentSessionId);
-                }
-            } catch (err) {
-                console.error("Error uploading file:", err);
-                progressContainer.style.display = 'none';
-            }
-        });
-
-        // UI Modifiers & Helpers
-
-        function resetDashboard() {
-            transcriptFeed.innerHTML = `
-                <div class="empty-placeholder" id="transcriptPlaceholder">
-                    <i class="fa-solid fa-ear-listen"></i>
-                    <span>Awaiting incoming audio stream or uploaded recording...</span>
-                </div>`;
-            topicCloud.innerHTML = '';
-            insightsFeed.innerHTML = `
-                <div class="empty-placeholder" id="insightsPlaceholder">
-                    <i class="fa-solid fa-sparkles"></i>
-                    <span>Line-by-line insights will appear here...</span>
-                </div>`;
-            speakersTableContainer.innerHTML = `
-                <div class="empty-placeholder" id="speakersPlaceholder" style="min-height: 110px;">
-                    <i class="fa-solid fa-user-group"></i>
-                    <span>Speaker stats and roles will appear once dialogue begins...</span>
-                </div>`;
-            suggestRolesBtn.style.display = 'none';
-            currentSpeakerRoles = {};
-            reportPanel.style.display = 'none';
-            
-            // Reset state
-            speakerData = {};
-            timestamps = [];
-            linesCount = 0;
-            
-            if (timelineChart) {
-                timelineChart.destroy();
-                timelineChart = null;
-            }
-            
-            chartPlaceholder.style.display = 'flex';
-            topicsPlaceholder.style.display = 'flex';
-            topicCloud.appendChild(topicsPlaceholder);
-        }
-
-        // Add line to transcript feed (Prepended at top)
-        function appendTranscriptBubble(line) {
-            const ph = document.getElementById('transcriptPlaceholder');
-            if (ph) ph.remove();
-
-            const bubble = document.createElement('div');
-            bubble.className = 'transcript-bubble';
-            const emotion = line.emotion || 'Neutral';
-            const emoClass = String(emotion).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-            bubble.style.borderLeftColor = getEmotionColor(emotion);
-
-            let jargonTerms = line.jargon_terms;
-            if (typeof jargonTerms === 'string') {
-                try { jargonTerms = JSON.parse(jargonTerms); } catch (e) { jargonTerms = []; }
-            }
-            const enrichedText = renderEnrichedText(line.text || '', jargonTerms);
-            const roleLabel = line.role || currentSpeakerRoles[line.speaker] || '';
-            const roleBadge = roleLabel
-                ? ` <span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(6,182,212,0.16);color:#67e8f9;margin-left:4px;">${escapeHtml(roleLabel)}</span>`
-                : '';
-
-            bubble.innerHTML = `
-                <div class="bubble-meta">
-                    <div>
-                        <span class="speaker-name">${escapeHtml(line.speaker || 'Speaker')}</span>${roleBadge}
-                        <span class="emo-badge emo-${emoClass}">${escapeHtml(emotion)}</span>
-                    </div>
-                    <span class="bubble-timestamp">${escapeHtml(line.timestamp || '')}</span>
-                </div>
-                <div class="bubble-text">${enrichedText}</div>
-            `;
-
-            // Prepend new dialogue cards at the top
-            transcriptFeed.insertBefore(bubble, transcriptFeed.firstChild);
-        }
-
-        function appendInsightCard(line) {
-            if (!line || !line.insight || !String(line.insight).trim()) return;
-            const ph = document.getElementById('insightsPlaceholder');
-            if (ph) ph.remove();
-
-            const card = document.createElement('div');
-            card.className = 'transcript-bubble';
-            const emotion = line.emotion || 'Neutral';
-            const emoClass = String(emotion).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-            card.style.borderLeftColor = getEmotionColor(emotion);
-            card.innerHTML = `
-                <div class="bubble-meta">
-                    <div>
-                        <span class="speaker-name">${escapeHtml(line.speaker || 'Speaker')}</span>
-                        <span class="emo-badge emo-${emoClass}">${escapeHtml(emotion)}</span>
-                    </div>
-                    <span class="bubble-timestamp">${escapeHtml(line.timestamp || '')}</span>
-                </div>
-                <div class="bubble-text" style="font-size:12.5px;color:#cbd5e1;">${escapeHtml(line.insight)}</div>
-            `;
-            insightsFeed.insertBefore(card, insightsFeed.firstChild);
-        }
-
-        function renderSpeakerStatsPanel(stats, meetingId) {
-            if (meetingId) lastActiveMeetingId = meetingId;
-            const activeMid = meetingId || currentSessionId || lastActiveMeetingId;
-
-            if (!Array.isArray(stats) || stats.length === 0) {
-                speakersTableContainer.innerHTML = `
-                    <div class="empty-placeholder" id="speakersPlaceholder" style="min-height: 110px;">
-                        <i class="fa-solid fa-user-group"></i>
-                        <span>Speaker stats and roles will appear once dialogue begins...</span>
-                    </div>`;
-                suggestRolesBtn.style.display = 'none';
-                return;
-            }
-
-            if (activeMid) {
-                suggestRolesBtn.style.display = 'inline-flex';
-            }
-
-            const rowsHtml = stats.map((s) => {
-                const speakerName = s.speaker || 'Speaker';
-                const currentRole = s.role || currentSpeakerRoles[speakerName] || '';
-                if (currentRole) currentSpeakerRoles[speakerName] = currentRole;
-                const suggested = s.suggested_role ? ` (Suggested: ${escapeHtml(s.suggested_role)})` : '';
-                const domEmo = s.dominant_emotion || 'Neutral';
-                const emoClass = String(domEmo).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-                const trendSummary = Array.isArray(s.emotion_trend) && s.emotion_trend.length > 0
-                    ? escapeHtml(s.emotion_trend.slice(-4).join(' -> '))
-                    : escapeHtml(domEmo);
-
-                return `
-                    <tr>
-                        <td style="font-weight:600;padding:8px 10px;border-bottom:1px solid var(--border);">${escapeHtml(speakerName)}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">
-                            <select class="speaker-role-select" data-speaker="${escapeHtml(speakerName)}" style="background:var(--bg-panel-alt);border:1px solid var(--border);color:var(--text-main);padding:4px 8px;border-radius:6px;font-size:12px;">
-                                <option value="">Unassigned${suggested}</option>
-                                <option value="Sales" ${currentRole === 'Sales' ? 'selected' : ''}>Sales</option>
-                                <option value="Client" ${currentRole === 'Client' ? 'selected' : ''}>Client</option>
-                                <option value="Other" ${currentRole === 'Other' ? 'selected' : ''}>Other</option>
-                            </select>
-                        </td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${escapeHtml(formatTalkDuration(s.talk_time_sec))}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${Number(s.line_count || 0)}</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">${Number(s.share_pct || 0).toFixed(1)}%</td>
-                        <td style="padding:8px 10px;border-bottom:1px solid var(--border);">
-                            <span class="emo-badge emo-${emoClass}">${escapeHtml(domEmo)}</span>
-                            <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">${trendSummary}</span>
-                        </td>
-                    </tr>`;
-            }).join('');
-
-            speakersTableContainer.innerHTML = `
-                <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-                    <thead>
-                        <tr style="background:rgba(255,255,255,0.03);text-align:left;color:var(--text-muted);">
-                            <th style="padding:8px 10px;">Speaker</th>
-                            <th style="padding:8px 10px;">Role</th>
-                            <th style="padding:8px 10px;">Talk Time</th>
-                            <th style="padding:8px 10px;">Lines</th>
-                            <th style="padding:8px 10px;">Share</th>
-                            <th style="padding:8px 10px;">Emotion Trend</th>
-                        </tr>
-                    </thead>
-                    <tbody>${rowsHtml}</tbody>
-                </table>`;
-
-            speakersTableContainer.querySelectorAll('.speaker-role-select').forEach((sel) => {
-                sel.addEventListener('change', async () => {
-                    const targetMid = currentSessionId || lastActiveMeetingId;
-                    if (!targetMid) return;
-                    const updatedRoles = {};
-                    speakersTableContainer.querySelectorAll('.speaker-role-select').forEach((el) => {
-                        if (el.value) updatedRoles[el.dataset.speaker] = el.value;
-                    });
-                    currentSpeakerRoles = updatedRoles;
-                    try {
-                        const res = await fetch(`${API_BASE}/api/meeting/${encodeURIComponent(targetMid)}/roles`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            credentials: 'include',
-                            body: JSON.stringify({ roles: updatedRoles })
-                        });
-                        if (res.ok) {
-                            const payload = await res.json();
-                            if (payload.speaker_roles) currentSpeakerRoles = payload.speaker_roles;
-                            if (Array.isArray(payload.speaker_stats)) {
-                                renderSpeakerStatsPanel(payload.speaker_stats, targetMid);
-                            }
-                        }
-                    } catch (err) {
-                        console.warn('Failed to save speaker roles:', err);
-                    }
-                });
-            });
-        }
-
-        suggestRolesBtn.addEventListener('click', async () => {
-            const targetMid = currentSessionId || lastActiveMeetingId;
-            if (!targetMid) return;
-            suggestRolesBtn.disabled = true;
-            suggestRolesBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Suggesting...`;
-            try {
-                const res = await fetch(`${API_BASE}/api/meeting/${encodeURIComponent(targetMid)}/roles/suggest`, {
-                    method: 'POST',
-                    credentials: 'include'
-                });
-                const payload = await res.json();
-                if (!res.ok) {
-                    showToastNotification({ type: 'error', title: 'Role Suggestion Failed', message: payload.message || 'Could not suggest speaker roles.' });
-                } else {
-                    if (payload.speaker_roles) currentSpeakerRoles = payload.speaker_roles;
-                    if (Array.isArray(payload.speaker_stats)) {
-                        renderSpeakerStatsPanel(payload.speaker_stats, targetMid);
-                    }
-                    if (!payload.suggested_roles || Object.keys(payload.suggested_roles).length === 0) {
-                        showToastNotification({ type: 'lobby_timeout', title: 'No Suggestions Returned', message: 'LLM role suggestion is unavailable or returned no roles. You can select roles manually.' });
-                    }
-                }
-            } catch (err) {
-                showToastNotification({ type: 'error', title: 'Role Suggestion Error', message: 'Could not reach server.' });
-            } finally {
-                suggestRolesBtn.disabled = false;
-                suggestRolesBtn.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i> Suggest Roles`;
-            }
-        });
-
-        // Map emotion strings to color codes
-        function getEmotionColor(emotion) {
-            switch(emotion) {
-                case 'Positive': return '#10b981';
-                case 'Negative': return '#ef4444';
-                case 'Hesitant': return '#f59e0b';
-                case 'Confused': return '#8b5cf6';
-                case 'Enthusiastic': return '#3b82f6';
-                default: return '#6b7280';
-            }
-        }
-
-        // Map emotion strings to numerical scores for chart mapping
-        function getEmotionScore(emotion) {
-            switch(emotion) {
-                case 'Enthusiastic': return 1.0;
-                case 'Positive': return 0.7;
-                case 'Neutral': return 0.0;
-                case 'Hesitant': return -0.3;
-                case 'Confused': return -0.6;
-                case 'Negative': return -1.0;
-                default: return 0.0;
-            }
-        }
-
-        // Render real-time timeline line chart using Chart.js
-        function updateTimelineChartData(line) {
-            // Hide chart placeholder
-            if (chartPlaceholder) {
-                chartPlaceholder.style.display = 'none';
-            }
-
-            const speaker = line.speaker;
-            const score = getEmotionScore(line.emotion);
-            linesCount++;
-
-            // Create timestamp array
-            timestamps.push(line.timestamp || `${linesCount}`);
-
-            // Initialize timeline chart if not existing
-            if (!timelineChart) {
-                const ctx = document.getElementById('emotionTimelineChart').getContext('2d');
-                timelineChart = new Chart(ctx, {
-                    type: 'line',
-                    data: {
-                        labels: timestamps,
-                        datasets: []
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        scales: {
-                            y: {
-                                min: -1.2,
-                                max: 1.2,
-                                grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                                ticks: { color: '#9ca3af' }
-                            },
-                            x: {
-                                grid: { display: false },
-                                ticks: { color: '#9ca3af', maxRotation: 0 }
-                            }
-                        },
-                        plugins: {
-                            legend: {
-                                position: 'top',
-                                labels: { color: '#f3f4f6' }
-                            }
-                        }
-                    }
-                });
-            }
-
-            // Register speaker dataset if new
-            if (!speakerData[speaker]) {
-                const color = getRandomColor();
-                speakerData[speaker] = Array(timestamps.length - 1).fill(null); // align with current length
-                
-                timelineChart.data.datasets.push({
-                    label: speaker,
-                    data: speakerData[speaker],
-                    borderColor: color,
-                    backgroundColor: color + '22',
-                    borderWidth: 2,
-                    tension: 0.35,
-                    fill: false,
-                    spanGaps: true
-                });
-            }
-
-            // Insert score to targets
-            for (let dataset of timelineChart.data.datasets) {
-                if (dataset.label === speaker) {
-                    dataset.data.push(score);
-                } else {
-                    // Fill gaps for other speakers to maintain timeline alignments
-                    dataset.data.push(null);
-                }
-            }
-
-            timelineChart.data.labels = timestamps;
-            timelineChart.update();
-        }
-
-        // Generate dynamic chart color schemes
-        function getRandomColor() {
-            const colors = ['#8b5cf6', '#06b6d4', '#10b981', '#fbbf24', '#f43f5e', '#3b82f6'];
-            const idx = Object.keys(speakerData).length % colors.length;
-            return colors[idx];
-        }
-
-        // Render topic cloud
-        function renderTopicCloud(topics) {
-            if (topicsPlaceholder) {
-                topicsPlaceholder.remove();
-            }
-
-            // Flush old cloud
-            topicCloud.innerHTML = '';
-
-            topics.forEach((topic, idx) => {
-                const tag = document.createElement('span');
-                tag.className = 'topic-tag';
-                
-                // If it's a string, format it
-                const text = typeof topic === 'object' ? topic.text : topic;
-                const value = typeof topic === 'object' ? topic.value : (100 - idx * 8);
-
-                tag.textContent = text;
-                // Scale tag sizing based on priority value
-                const fontSize = 12 + (value / 100) * 10;
-                tag.style.fontSize = `${fontSize}px`;
-                
-                // Assign glowing border spectrum
-                const hue = 190 + (idx * 25) % 90;
-                tag.style.borderColor = `hsla(${hue}, 80%, 50%, 0.3)`;
-
-                topicCloud.appendChild(tag);
-            });
-        }
-
-        function parseJsonField(val, fallback) {
-            if (val == null) return fallback;
-            if (typeof val === 'string') {
-                const trimmed = val.trim();
-                if (!trimmed) return fallback;
-                if ((trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
-                    try {
-                        return JSON.parse(trimmed);
-                    } catch (e) {
-                        return fallback;
-                    }
-                }
-                return fallback;
-            }
-            return val;
-        }
-
-        // Render structured JSON report identically across Live View and History Modal
-        function buildStructuredReportHtml(rawData, options = {}) {
-            const data = rawData || {};
-            const reportObj = (data.report && typeof data.report === 'object') ? data.report : {};
-            const summaryText = data.summary || data.summary_text || reportObj.summary || '';
-            const warningHtml = data.diarization_warning
-                ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12.5px;"><strong>Speaker Diarization Unavailable:</strong> ${escapeHtml(data.diarization_warning)}</div>`
-                : '';
-
-            const summaryIdAttr = options.summaryId ? ` id="${escapeHtml(options.summaryId)}"` : '';
-            const decisionsIdAttr = options.decisionsId ? ` id="${escapeHtml(options.decisionsId)}"` : '';
-            const actionsBodyIdAttr = options.actionsBodyId ? ` id="${escapeHtml(options.actionsBodyId)}"` : '';
-
-            if (data.status === 'no_speech' || (!summaryText && (!data.transcript || data.transcript.length === 0))) {
-                const msg = data.message || 'No speech detected.';
-                return `
-                    <div class="report-grid">
-                        <div class="summary-content"${summaryIdAttr}>
-                            <h3>Executive Summary</h3>
-                            ${warningHtml}
-                            <p style="color:var(--text-muted);">${escapeHtml(msg)}</p>
-                        </div>
-                        <div>
-                            <div class="decisions-box"${decisionsIdAttr}>
-                                <h3>Decisions Recorded</h3>
-                                <p style="color:var(--text-muted);">No decisions recorded.</p>
-                            </div>
-                            <div class="panel-title" style="font-size:13px;margin-bottom:8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
-                            <div class="actions-table-wrapper">
-                                <table>
-                                    <thead>
-                                        <tr><th>Owner</th><th>Task Description</th><th>Deadline</th></tr>
-                                    </thead>
-                                    <tbody${actionsBodyIdAttr}>
-                                        <tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No action items recorded.</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>`;
-            }
-
-            const overallSentiment = data.overall_sentiment || reportObj.overall_sentiment || 'Neutral';
-            const sentimentClass = String(overallSentiment).toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'neutral';
-
-            const rawTopics = data.key_topics !== undefined ? data.key_topics : (reportObj.key_topics !== undefined ? reportObj.key_topics : data.topics);
-            let topics = parseJsonField(rawTopics, Array.isArray(rawTopics) ? rawTopics : []);
-            if (!Array.isArray(topics)) topics = [];
-
-            const rawDecisions = data.decisions !== undefined ? data.decisions : reportObj.decisions;
-            let decisions = parseJsonField(rawDecisions, Array.isArray(rawDecisions) ? rawDecisions : []);
-            if (!Array.isArray(decisions)) {
-                decisions = typeof rawDecisions === 'string' && rawDecisions.trim() ? [rawDecisions.trim()] : [];
-            }
-
-            const rawActions = data.action_items !== undefined ? data.action_items : reportObj.action_items;
-            let actions = parseJsonField(rawActions, Array.isArray(rawActions) ? rawActions : []);
-            if (!Array.isArray(actions)) actions = [];
-
-            const rawEmotional = data.emotional_insights !== undefined ? data.emotional_insights : reportObj.emotional_insights;
-            let emotionalInsights = parseJsonField(rawEmotional, rawEmotional);
-
-            const rawStats = data.speaker_stats !== undefined ? data.speaker_stats : reportObj.speaker_stats;
-            let speakerStats = parseJsonField(rawStats, Array.isArray(rawStats) ? rawStats : []);
-            if (!Array.isArray(speakerStats)) speakerStats = [];
-
-            const topicsHtml = topics.length > 0
-                ? topics.map((t) => {
-                    const label = typeof t === 'object' ? (t.text || t.topic || '') : t;
-                    return `<span class="topic-tag" style="font-size:12px;">${escapeHtml(label)}</span>`;
-                }).join('')
-                : `<span style="color:var(--text-muted);font-size:12.5px;">No key topics extracted.</span>`;
-
-            const decisionsHtml = decisions.length > 0
-                ? `<ul>${decisions.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}</ul>`
-                : `<ul><li style="color:var(--text-muted);">No strategic decisions recorded.</li></ul>`;
-
-            let emotionalHtml = `<p style="color:var(--text-muted);font-size:13px;">No emotional insights generated.</p>`;
-            if (Array.isArray(emotionalInsights) && emotionalInsights.length > 0) {
-                emotionalHtml = `<ul style="margin:0;padding-left:18px;font-size:13px;">${emotionalInsights.map((e) => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
-            } else if (typeof emotionalInsights === 'string' && emotionalInsights.trim()) {
-                emotionalHtml = `<p style="font-size:13px;line-height:1.55;">${escapeHtml(emotionalInsights).replace(/\n/g, '<br>')}</p>`;
-            }
-
-            const actionsRowsHtml = actions.length > 0
-                ? actions.map((act) => {
-                    const owner = act && typeof act === 'object' ? (act.owner || 'Unassigned') : 'Unassigned';
-                    const task = act && typeof act === 'object' ? (act.task || '') : String(act || '');
-                    const deadline = act && typeof act === 'object' ? (act.deadline || 'TBD') : 'TBD';
-                    return `
-                        <tr>
-                            <td style="font-weight:600;color:var(--secondary);">${escapeHtml(owner)}</td>
-                            <td>${escapeHtml(task)}</td>
-                            <td style="color:var(--emo-hesitant);font-weight:500;">${escapeHtml(deadline)}</td>
-                        </tr>`;
-                }).join('')
-                : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No action items assigned.</td></tr>`;
-
-            const speakerRowsHtml = speakerStats.length > 0
-                ? `<div class="panel-title" style="font-size:13px;margin-top:16px;margin-bottom:8px;"><i class="fa-solid fa-users"></i> Speaker Breakdown</div>
-                   <div class="actions-table-wrapper">
-                       <table>
-                           <thead>
-                               <tr>
-                                   <th>Speaker</th>
-                                   <th>Role</th>
-                                   <th>Talk Time</th>
-                                   <th>Lines</th>
-                                   <th>Share</th>
-                                   <th>Emotion Trend</th>
-                               </tr>
-                           </thead>
-                           <tbody>
-                               ${speakerStats.map((s) => `
-                                   <tr>
-                                       <td style="font-weight:600;">${escapeHtml(s.speaker || 'Speaker')}</td>
-                                       <td>${escapeHtml(s.role || 'Unassigned')}</td>
-                                       <td>${escapeHtml(formatTalkDuration(s.talk_time_sec))}</td>
-                                       <td>${Number(s.line_count || 0)}</td>
-                                       <td>${Number(s.share_pct || 0).toFixed(1)}%</td>
-                                       <td>${escapeHtml(s.dominant_emotion || 'Neutral')}</td>
-                                   </tr>`).join('')}
-                           </tbody>
-                       </table>
-                   </div>`
-                : '';
-
-            return `
-                <div class="report-grid">
-                    <div class="summary-content"${summaryIdAttr}>
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-                            <h3 style="margin:0;">Executive Summary</h3>
-                            <span class="emo-badge emo-${sentimentClass}">Overall: ${escapeHtml(overallSentiment)}</span>
-                        </div>
-                        ${warningHtml}
-                        <div style="font-size:13.5px;line-height:1.6;">${escapeHtml(summaryText || 'No summary generated.').replace(/\n/g, '<br>')}</div>
-                        <div style="margin-top:16px;">
-                            <h3 style="font-size:13px;margin-bottom:8px;">Key Topics</h3>
-                            <div style="display:flex;flex-wrap:wrap;gap:8px;">${topicsHtml}</div>
-                        </div>
-                        <div style="margin-top:16px;">
-                            <h3 style="font-size:13px;margin-bottom:6px;">Emotional Insights</h3>
-                            ${emotionalHtml}
-                        </div>
-                    </div>
-
-                    <div>
-                        <div class="decisions-box"${decisionsIdAttr}>
-                            <h3>Decisions Recorded</h3>
-                            ${decisionsHtml}
-                        </div>
-
-                        <div class="panel-title" style="font-size:13px;margin-bottom:8px;"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
-                        <div class="actions-table-wrapper">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>Owner</th>
-                                        <th>Task Description</th>
-                                        <th>Deadline</th>
-                                    </tr>
-                                </thead>
-                                <tbody${actionsBodyIdAttr}>
-                                    ${actionsRowsHtml}
-                                </tbody>
-                            </table>
-                        </div>
-                        ${speakerRowsHtml}
-                    </div>
-                </div>`;
-        }
-
-        // Render post-meeting summary report
-        function renderFinalReport(data) {
-            reportPanel.style.display = 'block';
-            const reportContainer = document.getElementById('reportStructuredContainer');
-            if (data && (data.meeting_id || data.session_id)) {
-                lastActiveMeetingId = data.meeting_id || data.session_id;
-            }
-            if (data && data.speaker_roles) {
-                currentSpeakerRoles = data.speaker_roles;
-            }
-
-            reportContainer.innerHTML = buildStructuredReportHtml(data, {
-                summaryId: 'reportSummary',
-                decisionsId: 'reportDecisions',
-                actionsBodyId: 'actionsTableBody'
-            });
-
-            if (Array.isArray(data?.speaker_stats)) {
-                renderSpeakerStatsPanel(data.speaker_stats, data.meeting_id || data.session_id || lastActiveMeetingId);
-            }
-
-            // Load complete transcript, insights, chart data, and word clouds from structured report
-            if (data && Array.isArray(data.transcript) && data.transcript.length > 0) {
-                transcriptFeed.innerHTML = '';
-                insightsFeed.innerHTML = '';
-                let hasInsights = false;
-                data.transcript.forEach(bubble => {
-                    appendTranscriptBubble(bubble);
-                    if (bubble.insight && String(bubble.insight).trim()) {
-                        appendInsightCard(bubble);
-                        hasInsights = true;
-                    }
-                });
-                if (!hasInsights) {
-                    insightsFeed.innerHTML = `
-                        <div class="empty-placeholder" id="insightsPlaceholder">
-                            <i class="fa-solid fa-sparkles"></i>
-                            <span>Line-by-line insights will appear here...</span>
-                        </div>`;
-                }
-            }
-
-            const reportTopics = (data && data.topics && data.topics.length > 0)
-                ? data.topics
-                : (data && Array.isArray(data.key_topics) ? data.key_topics : []);
-            if (reportTopics.length > 0) {
-                renderTopicCloud(reportTopics);
-            }
-
-            // Re-render timeline chart with static report coordinates
-            if (data && Array.isArray(data.transcript) && data.transcript.length > 0) {
-                speakerData = {};
-                timestamps = [];
-                linesCount = 0;
-                if (timelineChart) {
-                    timelineChart.destroy();
-                    timelineChart = null;
-                }
-                data.transcript.forEach(bubble => updateTimelineChartData(bubble));
-            }
-
-            // Smooth scroll to summary report
-            reportPanel.scrollIntoView({ behavior: 'smooth' });
-        }
-
-        // Tab Switching: Live Workspace vs History
-        tabLiveBtn.addEventListener('click', () => {
-            tabLiveBtn.classList.add('active');
-            tabHistoryBtn.classList.remove('active');
-            liveWorkspace.style.display = 'block';
-            historyWorkspace.style.display = 'none';
-        });
-
-        tabHistoryBtn.addEventListener('click', () => {
-            tabHistoryBtn.classList.add('active');
-            tabLiveBtn.classList.remove('active');
-            liveWorkspace.style.display = 'none';
-            historyWorkspace.style.display = 'block';
-            loadHistory();
-        });
-
-        // Load archived meetings from database
-        async function loadHistory() {
-            historyTableBody.innerHTML = `
-                <tr>
-                    <td colspan="6" style="text-align: center; padding: 40px; color: var(--text-muted);">
-                        <i class="fa-solid fa-spinner fa-spin" style="font-size: 24px; margin-bottom: 10px; display: block;"></i>
-                        Loading archived meetings...
-                    </td>
-                </tr>
-            `;
-            try {
-                const res = await fetch(`${API_BASE}/api/history`);
-                const meetings = await res.json();
-                
-                if (meetings.length === 0) {
-                    historyTableBody.innerHTML = `
-                        <tr>
-                            <td colspan="6" style="text-align: center; padding: 40px; color: var(--text-muted);">No archived meetings found.</td>
-                        </tr>
-                    `;
-                    return;
-                }
-                
-                historyTableBody.innerHTML = '';
-                meetings.forEach(m => {
-                    const tr = document.createElement('tr');
-                    const parsedCreated = parseUtcTimestamp(m.created_at);
-                    const dateStr = parsedCreated ? parsedCreated.toLocaleString() : 'N/A';
-                    const duration = formatDuration(m.created_at, m.ended_at);
-                    const sentiment = m.overall_sentiment || 'N/A';
-                    
-                    let sentimentClass = 'emo-neutral';
-                    if (sentiment.toLowerCase().includes('positive') || sentiment.toLowerCase().includes('enthusiastic')) {
-                        sentimentClass = 'emo-positive';
-                    } else if (sentiment.toLowerCase().includes('negative')) {
-                        sentimentClass = 'emo-negative';
-                    } else if (sentiment.toLowerCase().includes('hesitant')) {
-                        sentimentClass = 'emo-hesitant';
-                    } else if (sentiment.toLowerCase().includes('confused')) {
-                        sentimentClass = 'emo-confused';
-                    }
-                    
-                    const safeMid = escapeHtml(m.meeting_id || '');
-                    tr.innerHTML = `
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);">${escapeHtml(dateStr)}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);"><i class="fa-solid fa-circle-nodes"></i> ${escapeHtml(m.platform || 'Unknown')}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); text-transform: capitalize;">${escapeHtml(m.industry || 'Manufacturing')}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);">${escapeHtml(duration)}</td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03);"><span class="emo-badge ${sentimentClass}">${escapeHtml(sentiment)}</span></td>
-                        <td style="padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); text-align: center;">
-                            <button class="btn btn-secondary btn-sm history-summary-btn" data-meeting-id="${safeMid}" style="padding: 5px 10px; font-size: 11px; margin-right: 5px; cursor: pointer;"><i class="fa-solid fa-file-invoice"></i> View Summary</button>
-                            <button class="btn btn-secondary btn-sm history-transcript-btn" data-meeting-id="${safeMid}" style="padding: 5px 10px; font-size: 11px; cursor: pointer;"><i class="fa-solid fa-comment-dots"></i> View Transcript</button>
-                        </td>
-                    `;
-                    tr.querySelector('.history-summary-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'summary'));
-                    tr.querySelector('.history-transcript-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'transcript'));
-                    historyTableBody.appendChild(tr);
-                });
-            } catch (err) {
-                console.error("Failed to load history:", err);
-                historyTableBody.innerHTML = `
-                    <tr>
-                        <td colspan="6" style="text-align: center; padding: 40px; color: var(--emo-negative);">Failed to load archival history.</td>
-                    </tr>
-                `;
-            }
-        }
-
-        function formatDuration(startStr, endStr) {
-            if (!startStr) return "N/A";
-            if (!endStr) return "Active / In-progress";
-            const start = parseUtcTimestamp(startStr);
-            const end = parseUtcTimestamp(endStr);
-            if (!start || !end) return "N/A";
-            const diffMs = end - start;
-            if (isNaN(diffMs) || diffMs < 0) return "N/A";
-            const totalSecs = Math.floor(diffMs / 1000);
-            const mins = Math.floor(totalSecs / 60);
-            const secs = totalSecs % 60;
-            return `${mins}m ${secs}s`;
-        }
-
-        // Show details in historical view modal
-        async function showHistoryDetail(meetingId, activeTab) {
-            const modal = document.getElementById('historyDetailModal');
-            const summaryTabBtn = document.getElementById('modalTabSummaryBtn');
-            const transcriptTabBtn = document.getElementById('modalTabTranscriptBtn');
-            const summaryContent = document.getElementById('modalSummaryContent');
-            const transcriptContent = document.getElementById('modalTranscriptContent');
-            
-            modal.classList.add('active');
-            
-            summaryContent.innerHTML = '<p style="color: var(--text-muted); text-align: center; padding: 20px;"><i class="fa-solid fa-spinner fa-spin"></i> Loading summary...</p>';
-            transcriptContent.innerHTML = '<p style="color: var(--text-muted); text-align: center; padding: 20px;"><i class="fa-solid fa-spinner fa-spin"></i> Loading transcript...</p>';
-            
-            if (activeTab === 'summary') {
-                summaryTabBtn.classList.add('active');
-                transcriptTabBtn.classList.remove('active');
-                summaryContent.style.display = 'block';
-                transcriptContent.style.display = 'none';
-            } else {
-                transcriptTabBtn.classList.add('active');
-                summaryTabBtn.classList.remove('active');
-                transcriptContent.style.display = 'block';
-                summaryContent.style.display = 'none';
-            }
-
-            try {
-                const [summaryRes, transcriptRes] = await Promise.all([
-                    fetch(`${API_BASE}/api/meeting/${encodeURIComponent(meetingId)}/summary`, { credentials: 'include' }),
-                    fetch(`${API_BASE}/api/meeting/${encodeURIComponent(meetingId)}/transcript`, { credentials: 'include' })
-                ]);
-                
-                const summaryData = await summaryRes.json();
-                const transcriptData = await transcriptRes.json();
-                
-                // Format and show summary using the same structured renderer
-                if (summaryData && (summaryData.summary || summaryData.summary_text)) {
-                    summaryContent.innerHTML = buildStructuredReportHtml(summaryData);
-                } else {
-                    summaryContent.innerHTML = '<p style="color: var(--text-muted); text-align: center; padding: 20px;">No summary report available for this meeting.</p>';
-                }
-
-                // Format and show transcript
-                if (Array.isArray(transcriptData) && transcriptData.length > 0) {
-                    transcriptContent.innerHTML = '';
-                    transcriptData.forEach(line => {
-                        const bubble = document.createElement('div');
-                        bubble.className = 'transcript-bubble';
-                        const emotion = line.emotion || 'Neutral';
-                        const emoClass = String(emotion).toLowerCase().replace(/[^a-z0-9_-]/g, '');
-                        bubble.style.borderLeftColor = getEmotionColor(emotion);
-
-                        const terms = parseJsonField(line.jargon_terms, Array.isArray(line.jargon_terms) ? line.jargon_terms : []);
-                        const enrichedText = renderEnrichedText(line.text || '', terms);
-                        const insightHtml = line.insight
-                            ? `<div style="margin-top:6px;font-size:11.5px;color:#94a3b8;"><strong>Insight:</strong> ${escapeHtml(line.insight)}</div>`
-                            : '';
-
-                        bubble.innerHTML = `
-                            <div class="bubble-meta">
-                                <div>
-                                    <span class="speaker-name">${escapeHtml(line.speaker || 'Speaker')}</span>
-                                    <span class="emo-badge emo-${emoClass}">${escapeHtml(emotion)}</span>
-                                </div>
-                                <span class="bubble-timestamp">${escapeHtml(line.timestamp || '')}</span>
-                            </div>
-                            <div class="bubble-text">${enrichedText}</div>
-                            ${insightHtml}
-                        `;
-                        transcriptContent.appendChild(bubble);
-                    });
-                } else {
-                    transcriptContent.innerHTML = '<p style="color: var(--text-muted); text-align: center; padding: 20px;">No transcript data recorded for this meeting.</p>';
-                }
-                
-            } catch (err) {
-                console.error("Failed to load meeting details:", err);
-                summaryContent.innerHTML = '<p style="color: var(--emo-negative); text-align: center; padding: 20px;">Error loading details.</p>';
-                transcriptContent.innerHTML = '<p style="color: var(--emo-negative); text-align: center; padding: 20px;">Error loading details.</p>';
-            }
-        }
-
-        // Close details modal
-        document.getElementById('closeHistoryDetailModalBtn').addEventListener('click', () => {
-            document.getElementById('historyDetailModal').classList.remove('active');
-        });
-
-        // Details Modal tab toggles
-        document.getElementById('modalTabSummaryBtn').addEventListener('click', () => {
-            document.getElementById('modalTabSummaryBtn').classList.add('active');
-            document.getElementById('modalTabTranscriptBtn').classList.remove('active');
-            document.getElementById('modalSummaryContent').style.display = 'block';
-            document.getElementById('modalTranscriptContent').style.display = 'none';
-        });
-
-        document.getElementById('modalTabTranscriptBtn').addEventListener('click', () => {
-            document.getElementById('modalTabTranscriptBtn').classList.add('active');
-            document.getElementById('modalTabSummaryBtn').classList.remove('active');
-            document.getElementById('modalTranscriptContent').style.display = 'block';
-            document.getElementById('modalSummaryContent').style.display = 'none';
-        });
-        
-        // Expose function globally for onclick event handlers
-        window.showHistoryDetail = showHistoryDetail;
-        
-        // Trigger initial auth check on startup
-        async function checkAuthAndInit() {
-            try {
-                const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.authenticated && data.user) {
-                        applyAuthenticatedUser(data.user);
-                        return;
-                    }
-                }
-            } catch (e) {
-                console.warn("Auth check failed:", e);
-            }
-            applyLoggedOutState();
-        }
-
-        checkAuthAndInit();
-        
-        // Expose formatDuration globally
-        window.formatDuration = formatDuration;
-        window.loadHistory = loadHistory;
-    </script>
+    <script src="/js/app.js"></script>
 </body>
 </html>

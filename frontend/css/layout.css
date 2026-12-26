@@ -1,0 +1,178 @@
+/* App Shell: 100dvh grid so the Live screen itself never scrolls */
+.dashboard-container {
+    height: 100dvh;
+    width: 100%;
+    max-width: 1920px;
+    margin: 0 auto;
+    padding: var(--space-3) var(--space-4);
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: 0;
+}
+
+/* Top Bar */
+.top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-2) var(--space-3);
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.logo-section {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.logo-icon {
+    width: var(--control-h-sm);
+    height: var(--control-h-sm);
+    border-radius: var(--radius-md);
+    background: linear-gradient(135deg, var(--primary), var(--secondary));
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--text-base);
+    flex-shrink: 0;
+}
+
+.logo-title {
+    font-size: var(--text-lg);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+}
+
+.controls-section {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+/* Live Workspace */
+.live-workspace {
+    display: grid;
+    grid-template-rows: minmax(0, 1.35fr) minmax(0, 0.85fr) auto;
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.main-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: 0;
+}
+
+.right-layout {
+    display: grid;
+    grid-template-rows: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: 0;
+}
+
+.analytics-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: 0;
+}
+
+/* Report Panel */
+.bottom-report-panel {
+    display: none;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-4);
+    min-width: 0;
+}
+
+.report-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+/* History Workspace */
+.history-workspace {
+    display: none;
+    min-width: 0;
+    min-height: 0;
+}
+
+.history-panel {
+    height: 100%;
+    min-height: 0;
+}
+
+/* Glossary Form */
+.glossary-form {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 2fr auto;
+    gap: var(--space-2);
+    align-items: end;
+    margin-bottom: var(--space-3);
+    background: rgba(255, 255, 255, 0.02);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+}
+
+.glossary-form-actions {
+    display: flex;
+    gap: var(--space-1);
+}
+
+/* Compact desktop height support (1280x600 / 1366x650) */
+@media (max-height: 680px) {
+    .dashboard-container {
+        padding: var(--space-2) var(--space-3);
+        gap: var(--space-2);
+    }
+
+    .panel {
+        padding: var(--space-3);
+    }
+
+    .panel-header,
+    .panel-title {
+        margin-bottom: var(--space-2);
+    }
+
+    .live-workspace,
+    .main-grid,
+    .right-layout,
+    .analytics-row {
+        gap: var(--space-2);
+    }
+}
+
+@media (max-width: 1366px) {
+    .input-url {
+        width: 150px;
+    }
+
+    .input-email {
+        width: 150px;
+    }
+}

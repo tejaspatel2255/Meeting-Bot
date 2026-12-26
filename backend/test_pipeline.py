@@ -69,7 +69,10 @@ def test_frontend_served_and_health_endpoint():
     assert res_root.status_code == 200
     html = res_root.get_data(as_text=True)
     assert "VibeNote AI" in html
-    assert "/api/sessions/active" in html
+    assert "/js/app.js" in html
+    res_js = client.get("/js/app.js")
+    assert res_js.status_code == 200
+    assert "/api/sessions/active" in res_js.get_data(as_text=True)
 
     res_health = client.get("/api/health")
     assert res_health.status_code == 200
