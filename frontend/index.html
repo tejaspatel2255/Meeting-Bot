@@ -202,7 +202,27 @@
         <!-- History Workspace -->
         <section id="historyWorkspace" class="history-workspace" style="display: none;" aria-label="Meeting History">
             <div class="panel history-panel">
-                <h2 class="panel-title"><i class="fa-solid fa-clock-rotate-left"></i> Persistent Meeting History</h2>
+                <div class="panel-header">
+                    <h2 class="panel-title"><i class="fa-solid fa-clock-rotate-left"></i> Persistent Meeting History</h2>
+                    <div class="history-filters">
+                        <input type="search" id="historySearchInput" class="input input-sm" placeholder="Search meetings..." aria-label="Search history">
+                        <select id="historyIndustryFilter" class="select select-sm" aria-label="Filter by industry">
+                            <option value="">All Industries</option>
+                            <option value="manufacturing">Manufacturing</option>
+                            <option value="construction">Construction</option>
+                            <option value="financial services">Financial Services</option>
+                        </select>
+                        <select id="historySentimentFilter" class="select select-sm" aria-label="Filter by sentiment">
+                            <option value="">All Sentiments</option>
+                            <option value="positive">Positive</option>
+                            <option value="negative">Negative</option>
+                            <option value="neutral">Neutral</option>
+                            <option value="hesitant">Hesitant</option>
+                            <option value="confused">Confused</option>
+                            <option value="enthusiastic">Enthusiastic</option>
+                        </select>
+                    </div>
+                </div>
                 <div class="table-scroll">
                     <table class="data-table">
                         <thead>

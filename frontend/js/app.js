@@ -1532,11 +1532,113 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+    const activeModal = document.querySelector('.modal-overlay.active');
     if (e.key === 'Escape') {
         if (sessionSettingsPopover) sessionSettingsPopover.classList.remove('open');
         if (userMenuDropdown) userMenuDropdown.classList.remove('open');
+        if (activeModal && (activeModal.id !== 'authModal' || currentUser)) {
+            activeModal.classList.remove('active');
+            if (window._lastDialogTrigger && typeof window._lastDialogTrigger.focus === 'function') {
+                window._lastDialogTrigger.focus();
+                window._lastDialogTrigger = null;
+            }
+        }
+        return;
+    }
+    if (e.key === 'Tab' && activeModal) {
+        const focusables = Array.from(activeModal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+            .filter(el => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
     }
 });
+
+// Track trigger element whenever a dialog opens
+document.addEventListener('click', (e) => {
+    const opener = e.target.closest ? e.target.closest('#openGlossaryBtn, #openAuthBtn, .history-summary-btn, .history-transcript-btn') : null;
+    if (opener) {
+        window._lastDialogTrigger = opener;
+    }
+});
+
+let allHistoryMeetings = [];
+const historySearchInput = document.getElementById('historySearchInput');
+const historyIndustryFilter = document.getElementById('historyIndustryFilter');
+const historySentimentFilter = document.getElementById('historySentimentFilter');
+
+function renderHistoryRows() {
+    const q = (historySearchInput ? historySearchInput.value : '').trim().toLowerCase();
+    const indFilter = (historyIndustryFilter ? historyIndustryFilter.value : '').trim().toLowerCase();
+    const sentFilter = (historySentimentFilter ? historySentimentFilter.value : '').trim().toLowerCase();
+
+    const filtered = allHistoryMeetings.filter(m => {
+        const ind = (m.industry || '').toLowerCase();
+        const sent = (m.overall_sentiment || '').toLowerCase();
+        const plat = (m.platform || '').toLowerCase();
+        const mid = (m.meeting_id || '').toLowerCase();
+        if (indFilter && ind !== indFilter) return false;
+        if (sentFilter && !sent.includes(sentFilter)) return false;
+        if (q && !ind.includes(q) && !sent.includes(q) && !plat.includes(q) && !mid.includes(q)) return false;
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        historyTableBody.innerHTML = `
+            <tr>
+                <td colspan="6" class="modal-state-msg">${allHistoryMeetings.length === 0 ? 'No archived meetings found.' : 'No meetings match the current filters.'}</td>
+            </tr>
+        `;
+        return;
+    }
+
+    historyTableBody.innerHTML = '';
+    filtered.forEach(m => {
+        const tr = document.createElement('tr');
+        const parsedCreated = parseUtcTimestamp(m.created_at);
+        const dateStr = parsedCreated ? parsedCreated.toLocaleString() : 'N/A';
+        const duration = formatDuration(m.created_at, m.ended_at);
+        const sentiment = m.overall_sentiment || 'N/A';
+
+        let sentimentClass = 'emo-neutral';
+        if (sentiment.toLowerCase().includes('positive') || sentiment.toLowerCase().includes('enthusiastic')) {
+            sentimentClass = 'emo-positive';
+        } else if (sentiment.toLowerCase().includes('negative')) {
+            sentimentClass = 'emo-negative';
+        } else if (sentiment.toLowerCase().includes('hesitant')) {
+            sentimentClass = 'emo-hesitant';
+        } else if (sentiment.toLowerCase().includes('confused')) {
+            sentimentClass = 'emo-confused';
+        }
+
+        const safeMid = escapeHtml(m.meeting_id || '');
+        tr.innerHTML = `
+            <td>${escapeHtml(dateStr)}</td>
+            <td><i class="fa-solid fa-circle-nodes"></i> ${escapeHtml(m.platform || 'Unknown')}</td>
+            <td class="cell-capitalize">${escapeHtml(m.industry || 'Manufacturing')}</td>
+            <td>${escapeHtml(duration)}</td>
+            <td><span class="emo-badge ${sentimentClass}">${escapeHtml(sentiment)}</span></td>
+            <td class="cell-center">
+                <button class="btn btn-secondary btn-sm history-summary-btn" data-meeting-id="${safeMid}"><i class="fa-solid fa-file-invoice"></i> View Summary</button>
+                <button class="btn btn-secondary btn-sm history-transcript-btn" data-meeting-id="${safeMid}"><i class="fa-solid fa-comment-dots"></i> View Transcript</button>
+            </td>
+        `;
+        tr.querySelector('.history-summary-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'summary'));
+        tr.querySelector('.history-transcript-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'transcript'));
+        historyTableBody.appendChild(tr);
+    });
+}
+
+if (historySearchInput) historySearchInput.addEventListener('input', renderHistoryRows);
+if (historyIndustryFilter) historyIndustryFilter.addEventListener('change', renderHistoryRows);
+if (historySentimentFilter) historySentimentFilter.addEventListener('change', renderHistoryRows);
 
 // Load archived meetings from database
 async function loadHistory() {
@@ -1551,51 +1653,8 @@ async function loadHistory() {
     try {
         const res = await fetch(`${API_BASE}/api/history`);
         const meetings = await res.json();
-        
-        if (meetings.length === 0) {
-            historyTableBody.innerHTML = `
-                <tr>
-                    <td colspan="6" class="modal-state-msg">No archived meetings found.</td>
-                </tr>
-            `;
-            return;
-        }
-        
-        historyTableBody.innerHTML = '';
-        meetings.forEach(m => {
-            const tr = document.createElement('tr');
-            const parsedCreated = parseUtcTimestamp(m.created_at);
-            const dateStr = parsedCreated ? parsedCreated.toLocaleString() : 'N/A';
-            const duration = formatDuration(m.created_at, m.ended_at);
-            const sentiment = m.overall_sentiment || 'N/A';
-            
-            let sentimentClass = 'emo-neutral';
-            if (sentiment.toLowerCase().includes('positive') || sentiment.toLowerCase().includes('enthusiastic')) {
-                sentimentClass = 'emo-positive';
-            } else if (sentiment.toLowerCase().includes('negative')) {
-                sentimentClass = 'emo-negative';
-            } else if (sentiment.toLowerCase().includes('hesitant')) {
-                sentimentClass = 'emo-hesitant';
-            } else if (sentiment.toLowerCase().includes('confused')) {
-                sentimentClass = 'emo-confused';
-            }
-            
-            const safeMid = escapeHtml(m.meeting_id || '');
-            tr.innerHTML = `
-                <td>${escapeHtml(dateStr)}</td>
-                <td><i class="fa-solid fa-circle-nodes"></i> ${escapeHtml(m.platform || 'Unknown')}</td>
-                <td class="cell-capitalize">${escapeHtml(m.industry || 'Manufacturing')}</td>
-                <td>${escapeHtml(duration)}</td>
-                <td><span class="emo-badge ${sentimentClass}">${escapeHtml(sentiment)}</span></td>
-                <td class="cell-center">
-                    <button class="btn btn-secondary btn-sm history-summary-btn" data-meeting-id="${safeMid}"><i class="fa-solid fa-file-invoice"></i> View Summary</button>
-                    <button class="btn btn-secondary btn-sm history-transcript-btn" data-meeting-id="${safeMid}"><i class="fa-solid fa-comment-dots"></i> View Transcript</button>
-                </td>
-            `;
-            tr.querySelector('.history-summary-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'summary'));
-            tr.querySelector('.history-transcript-btn').addEventListener('click', () => showHistoryDetail(m.meeting_id, 'transcript'));
-            historyTableBody.appendChild(tr);
-        });
+        allHistoryMeetings = Array.isArray(meetings) ? meetings : [];
+        renderHistoryRows();
     } catch (err) {
         console.error("Failed to load history:", err);
         historyTableBody.innerHTML = `

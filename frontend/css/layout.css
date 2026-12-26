@@ -265,6 +265,31 @@
     min-height: 0;
 }
 
+.history-filters {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+/* Glossary Form */
+.glossary-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: flex-end;
+    margin-bottom: var(--space-3);
+    background: rgba(255, 255, 255, 0.02);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+}
+
+.glossary-form > div {
+    flex: 1 1 140px;
+    min-width: 0;
+}
+
 /* Popovers */
 .user-menu-wrap,
 .session-settings-wrap {
