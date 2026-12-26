@@ -852,6 +852,14 @@ function resetDashboard() {
     suggestRolesBtn.style.display = 'none';
     currentSpeakerRoles = {};
     reportPanel.style.display = 'none';
+    const reportContainer = document.getElementById('reportStructuredContainer');
+    if (reportContainer) {
+        reportContainer.innerHTML = `
+            <div class="empty-placeholder" id="reportEmptyPlaceholder">
+                <i class="fa-solid fa-file-signature"></i>
+                <span>End a meeting or upload a recording to view the executive report.</span>
+            </div>`;
+    }
     
     // Reset state
     speakerData = {};
@@ -1328,46 +1336,51 @@ function buildStructuredReportHtml(rawData, options = {}) {
         : '';
 
     return `
-        <div class="report-grid">
-            <div class="summary-content"${summaryIdAttr}>
-                <div class="summary-header">
-                    <h3>Executive Summary</h3>
+        <div class="report-shell">
+            <div class="report-top-band">
+                <div class="report-top-row">
+                    <h3 class="panel-subtitle" style="margin:0;">Overall Sentiment &amp; Key Topics</h3>
                     <span class="emo-badge emo-${sentimentClass}">Overall: ${escapeHtml(overallSentiment)}</span>
                 </div>
                 ${warningHtml}
-                <div class="report-body-text">${escapeHtml(summaryText || 'No summary generated.').replace(/\n/g, '<br>')}</div>
-                <div class="report-section-block">
-                    <h3 class="panel-subtitle">Key Topics</h3>
-                    <div class="topic-tags-wrap">${topicsHtml}</div>
-                </div>
-                <div class="report-section-block">
-                    <h3 class="panel-subtitle">Emotional Insights</h3>
-                    ${emotionalHtml}
-                </div>
+                <div class="topic-tags-wrap">${topicsHtml}</div>
             </div>
 
-            <div>
-                <div class="decisions-box"${decisionsIdAttr}>
-                    <h3>Decisions Recorded</h3>
-                    ${decisionsHtml}
+            <div class="report-columns">
+                <div class="report-col-scroll">
+                    <div class="summary-content"${summaryIdAttr}>
+                        <h3>Executive Summary</h3>
+                        <div class="report-body-text">${escapeHtml(summaryText || 'No summary generated.').replace(/\n/g, '<br>')}</div>
+                    </div>
+                    <div class="summary-content">
+                        <h3>Emotional Insights</h3>
+                        ${emotionalHtml}
+                    </div>
                 </div>
 
-                <div class="panel-title"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
-                <div class="actions-table-wrapper">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Owner</th>
-                                <th>Task Description</th>
-                                <th>Deadline</th>
-                            </tr>
-                        </thead>
-                        <tbody${actionsBodyIdAttr}>
-                            ${actionsRowsHtml}
-                        </tbody>
-                    </table>
+                <div class="report-col-scroll">
+                    <div class="decisions-box"${decisionsIdAttr}>
+                        <h3>Decisions Recorded</h3>
+                        ${decisionsHtml}
+                    </div>
+
+                    <div class="panel-title"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
+                    <div class="actions-table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Owner</th>
+                                    <th>Task Description</th>
+                                    <th>Deadline</th>
+                                </tr>
+                            </thead>
+                            <tbody${actionsBodyIdAttr}>
+                                ${actionsRowsHtml}
+                            </tbody>
+                        </table>
+                    </div>
+                    ${speakerRowsHtml}
                 </div>
-                ${speakerRowsHtml}
             </div>
         </div>`;
 }
