@@ -115,70 +115,75 @@
                 </div>
             </div>
 
-        <!-- Live Workspace -->
+        <!-- Live Workspace: 3 columns (>=1300px), 2 columns (<1300px) -->
         <main id="liveWorkspace" class="live-workspace">
-            <!-- Top Grid: Transcript + Charts/Topics -->
-            <div class="main-grid">
-                <section class="panel" aria-label="Live Transcript">
-                    <h2 class="panel-title"><i class="fa-solid fa-comment-dots"></i> Live Transcript Feed</h2>
-                    <div class="transcript-feed" id="transcriptFeed">
-                        <div class="empty-placeholder" id="transcriptPlaceholder">
-                            <i class="fa-solid fa-ear-listen"></i>
-                            <span>Awaiting incoming audio stream or uploaded recording...</span>
+            <!-- Left Column (~38%): Live Transcript -->
+            <section class="panel live-col-left" aria-label="Live Transcript">
+                <h2 class="panel-title"><i class="fa-solid fa-comment-dots"></i> Live Transcript</h2>
+                <div class="transcript-feed" id="transcriptFeed">
+                    <div class="empty-placeholder" id="transcriptPlaceholder">
+                        <i class="fa-solid fa-ear-listen"></i>
+                        <span>Waiting for audio...</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Middle Column (~36%): Emotion Timeline + Speaker Breakdown -->
+            <div class="live-col-mid">
+                <section class="panel live-chart-panel" aria-label="Emotion Timeline">
+                    <h2 class="panel-title"><i class="fa-solid fa-chart-line"></i> Emotion Timeline</h2>
+                    <div class="chart-box" id="chartBox">
+                        <canvas id="emotionTimelineChart"></canvas>
+                        <div class="empty-placeholder" id="chartPlaceholder">
+                            <i class="fa-solid fa-chart-area"></i>
+                            <span>Waiting for dialogue...</span>
                         </div>
                     </div>
                 </section>
 
-                <div class="right-layout">
-                    <section class="panel" aria-label="Emotion Timeline">
-                        <h2 class="panel-title"><i class="fa-solid fa-chart-line"></i> Emotion Timeline Dynamics</h2>
-                        <div class="chart-box">
-                            <canvas id="emotionTimelineChart"></canvas>
-                            <div class="empty-placeholder" id="chartPlaceholder">
-                                <i class="fa-solid fa-chart-area"></i>
-                                <span>Awaiting dialogue inputs to model metrics...</span>
-                            </div>
-                        </div>
-                    </section>
-
-                    <section class="panel" aria-label="Topic Cloud">
-                        <h2 class="panel-title"><i class="fa-solid fa-tags"></i> Topic Cloud Density</h2>
-                        <div class="topic-box" id="topicCloud">
-                            <div class="empty-placeholder" id="topicsPlaceholder">
-                                <i class="fa-solid fa-cloud"></i>
-                                <span>No topics compiled.</span>
-                            </div>
-                        </div>
-                    </section>
+                <!-- Compact (<1300px) Tab Switcher for Speakers / Topics / Insights -->
+                <div class="compact-analytics-tabs" id="compactAnalyticsTabs" role="tablist" aria-label="Analytics panels">
+                    <button class="nav-tab active" type="button" data-compact-panel="speakersPanel">Speakers</button>
+                    <button class="nav-tab" type="button" data-compact-panel="topicsPanel">Topics</button>
+                    <button class="nav-tab" type="button" data-compact-panel="insightsPanel">Insights</button>
                 </div>
-            </div>
 
-            <!-- Analytics Row: Speaker Breakdown & Line Insights -->
-            <div class="analytics-row">
-                <section class="panel" id="speakersPanel" aria-label="Speaker Breakdown and Roles">
+                <section class="panel live-speakers-panel is-compact-active" id="speakersPanel" aria-label="Speaker Breakdown and Roles">
                     <div class="panel-header">
-                        <h2 class="panel-title"><i class="fa-solid fa-users"></i> Speaker Breakdown &amp; Roles</h2>
+                        <h2 class="panel-title"><i class="fa-solid fa-users"></i> Speakers &amp; Roles</h2>
                         <button class="btn btn-secondary btn-sm" id="suggestRolesBtn" type="button" style="display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i> Suggest Roles</button>
                     </div>
-                    <div id="speakersTableContainer" class="table-scroll">
+                    <div id="speakersTableContainer" class="speakers-list-scroll">
                         <div class="empty-placeholder" id="speakersPlaceholder">
                             <i class="fa-solid fa-user-group"></i>
-                            <span>Speaker stats and roles will appear once dialogue begins...</span>
+                            <span>No speakers yet.</span>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Right Column (~26%): Topics + Key Insights -->
+            <div class="live-col-right">
+                <section class="panel live-topics-panel" id="topicsPanel" aria-label="Topic Cloud">
+                    <h2 class="panel-title"><i class="fa-solid fa-tags"></i> Topics</h2>
+                    <div class="topic-box" id="topicCloud">
+                        <div class="empty-placeholder" id="topicsPlaceholder">
+                            <i class="fa-solid fa-cloud"></i>
+                            <span>No topics yet.</span>
                         </div>
                     </div>
                 </section>
 
-                <section class="panel" id="insightsPanel" aria-label="Live Key Insights">
-                    <h2 class="panel-title"><i class="fa-solid fa-lightbulb"></i> Live Key Insights</h2>
+                <section class="panel live-insights-panel" id="insightsPanel" aria-label="Live Key Insights">
+                    <h2 class="panel-title"><i class="fa-solid fa-lightbulb"></i> Key Insights</h2>
                     <div class="transcript-feed" id="insightsFeed">
                         <div class="empty-placeholder" id="insightsPlaceholder">
                             <i class="fa-solid fa-wand-magic-sparkles"></i>
-                            <span>Line-by-line insights will appear here...</span>
+                            <span>No insights yet.</span>
                         </div>
                     </div>
                 </section>
             </div>
-
         </main>
 
         <!-- Report Workspace (accessible via Report tab) -->

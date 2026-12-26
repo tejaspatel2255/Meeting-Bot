@@ -956,41 +956,30 @@ function renderSpeakerStatsPanel(stats, meetingId) {
             ? escapeHtml(s.emotion_trend.slice(-4).join(' -> '))
             : escapeHtml(domEmo);
 
+        const sharePct = Math.max(0, Math.min(100, Number(s.share_pct || 0)));
+
         return `
-            <tr>
-                <td class="cell-strong">${escapeHtml(speakerName)}</td>
-                <td>
-                    <select class="select select-sm speaker-role-select" data-speaker="${escapeHtml(speakerName)}">
+            <div class="speaker-row">
+                <div class="speaker-row-top">
+                    <span class="speaker-row-name" title="${escapeHtml(speakerName)}">${escapeHtml(speakerName)}</span>
+                    <select class="select select-sm speaker-role-select" data-speaker="${escapeHtml(speakerName)}" aria-label="Role for ${escapeHtml(speakerName)}">
                         <option value="">Unassigned${suggested}</option>
                         <option value="Sales" ${currentRole === 'Sales' ? 'selected' : ''}>Sales</option>
                         <option value="Client" ${currentRole === 'Client' ? 'selected' : ''}>Client</option>
                         <option value="Other" ${currentRole === 'Other' ? 'selected' : ''}>Other</option>
                     </select>
-                </td>
-                <td>${escapeHtml(formatTalkDuration(s.talk_time_sec))}</td>
-                <td>${Number(s.line_count || 0)}</td>
-                <td>${Number(s.share_pct || 0).toFixed(1)}%</td>
-                <td>
+                </div>
+                <div class="speaker-share-track">
+                    <div class="speaker-share-fill" style="width: ${sharePct.toFixed(1)}%;"></div>
+                </div>
+                <div class="speaker-row-meta">
+                    <span>${escapeHtml(formatTalkDuration(s.talk_time_sec))} · ${Number(s.line_count || 0)} lines · ${sharePct.toFixed(1)}%</span>
                     <span class="emo-badge emo-${emoClass}">${escapeHtml(domEmo)}</span>
-                    <span class="trend-inline">${trendSummary}</span>
-                </td>
-            </tr>`;
+                </div>
+            </div>`;
     }).join('');
 
-    speakersTableContainer.innerHTML = `
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>Speaker</th>
-                    <th>Role</th>
-                    <th>Talk Time</th>
-                    <th>Lines</th>
-                    <th>Share</th>
-                    <th>Emotion Trend</th>
-                </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-        </table>`;
+    speakersTableContainer.innerHTML = rowsHtml;
 
     speakersTableContainer.querySelectorAll('.speaker-role-select').forEach((sel) => {
         sel.addEventListener('change', async () => {
@@ -1112,13 +1101,13 @@ function updateTimelineChartData(line) {
                     },
                     x: {
                         grid: { display: false },
-                        ticks: { color: '#9ca3af', maxRotation: 0 }
+                        ticks: { color: '#9ca3af', maxRotation: 0, maxTicksLimit: 8 }
                     }
                 },
                 plugins: {
                     legend: {
                         position: 'top',
-                        labels: { color: '#f3f4f6' }
+                        labels: { color: '#f3f4f6', boxWidth: 10, font: { size: 12 } }
                     }
                 }
             }
@@ -1136,6 +1125,7 @@ function updateTimelineChartData(line) {
             borderColor: color,
             backgroundColor: color + '22',
             borderWidth: 2,
+            pointRadius: 2,
             tension: 0.35,
             fill: false,
             spanGaps: true
@@ -1467,6 +1457,30 @@ function switchTab(tabName) {
 tabLiveBtn.addEventListener('click', () => switchTab('live'));
 if (tabReportBtn) tabReportBtn.addEventListener('click', () => switchTab('report'));
 tabHistoryBtn.addEventListener('click', () => switchTab('history'));
+
+// Compact (<1300px) analytics tab switcher (Speakers / Topics / Insights)
+const compactAnalyticsTabs = document.getElementById('compactAnalyticsTabs');
+if (compactAnalyticsTabs) {
+    const compactPanelIds = ['speakersPanel', 'topicsPanel', 'insightsPanel'];
+    compactAnalyticsTabs.querySelectorAll('[data-compact-panel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-compact-panel');
+            compactAnalyticsTabs.querySelectorAll('[data-compact-panel]').forEach((b) => b.classList.toggle('active', b === btn));
+            compactPanelIds.forEach((pid) => {
+                const el = document.getElementById(pid);
+                if (el) el.classList.toggle('is-compact-active', pid === targetId);
+            });
+        });
+    });
+}
+
+// Keep Chart.js synced with panel resizes
+const chartBoxEl = document.getElementById('chartBox');
+if (chartBoxEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+        if (timelineChart) timelineChart.resize();
+    }).observe(chartBoxEl);
+}
 
 function syncMeetingUrlVisibility() {
     if (!meetingUrlGroup || !modeSelectEl) return;
