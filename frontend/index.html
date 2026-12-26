@@ -25,56 +25,95 @@
 </head>
 <body>
     <div class="dashboard-container">
-        <!-- Top Bar -->
-        <header class="top-bar">
-            <div class="logo-section">
-                <div class="logo-icon"><i class="fa-solid fa-wave-square"></i></div>
-                <h1 class="logo-title">VibeNote AI</h1>
-                <div class="status-badge">
-                    <span class="status-dot" id="statusDot"></span>
-                    <span id="statusText">Disconnected</span>
+        <!-- App Header: Row 1 (Navigation & Account) + Row 2 (Live Controls) -->
+        <header class="app-header">
+            <div class="header-row-1">
+                <div class="logo-section">
+                    <div class="logo-icon"><i class="fa-solid fa-wave-square"></i></div>
+                    <h1 class="logo-title">VibeNote AI</h1>
+                    <div class="status-badge">
+                        <span class="status-dot" id="statusDot"></span>
+                        <span id="statusText">Disconnected</span>
+                    </div>
                 </div>
+
                 <nav class="nav-tabs" aria-label="Primary navigation">
-                    <button class="nav-tab active" id="tabLiveBtn" type="button"><i class="fa-solid fa-desktop"></i> Live Workspace</button>
+                    <button class="nav-tab active" id="tabLiveBtn" type="button"><i class="fa-solid fa-desktop"></i> Live</button>
+                    <button class="nav-tab" id="tabReportBtn" type="button"><i class="fa-solid fa-file-signature"></i> Report</button>
                     <button class="nav-tab" id="tabHistoryBtn" type="button"><i class="fa-solid fa-clock-rotate-left"></i> History</button>
                     <button class="nav-tab" id="openGlossaryBtn" type="button"><i class="fa-solid fa-book"></i> Glossary</button>
                 </nav>
+
+                <div class="header-account">
+                    <button class="btn btn-secondary btn-sm" id="openAuthBtn" type="button"><i class="fa-solid fa-user"></i> Sign In</button>
+                    <div class="user-menu-wrap" id="userMenuWrap" style="display: none;">
+                        <button class="btn btn-secondary btn-sm user-menu-btn" id="userMenuBtn" type="button" aria-expanded="false" aria-haspopup="true">
+                            <i class="fa-solid fa-user"></i>
+                            <span id="userMenuLabel">Account</span>
+                            <i class="fa-solid fa-chevron-down"></i>
+                        </button>
+                        <div class="popover-menu user-menu-dropdown" id="userMenuDropdown" role="menu">
+                            <div id="authUserBadge" class="user-menu-email"></div>
+                            <button class="btn btn-secondary btn-sm input-full" id="logoutBtn" type="button"><i class="fa-solid fa-right-from-bracket"></i> Logout</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <div class="controls-section">
-                <input type="url" id="meetingUrl" class="input input-url" placeholder="Meeting URL..." value="https://meet.google.com/vibe-note-demo" aria-label="Meeting URL">
-                <input type="email" id="reportEmail" class="input input-email" placeholder="Email for report (optional)" aria-label="Report email">
+            <div class="header-row-2" id="liveToolbar">
+                <div class="toolbar-controls">
+                    <label class="toolbar-field">
+                        <span class="toolbar-label">Mode</span>
+                        <select id="modeSelect" class="select select-sm" title="Capture Mode" aria-label="Capture Mode">
+                            <option value="extension">Chrome Extension</option>
+                            <option value="mic">Microphone</option>
+                            <option value="bot">Meeting Bot</option>
+                        </select>
+                    </label>
 
-                <select id="industrySelect" class="select" aria-label="Industry">
-                    <option value="manufacturing">Manufacturing</option>
-                    <option value="construction">Construction</option>
-                    <option value="financial services">Financial Services</option>
-                </select>
+                    <label class="toolbar-field">
+                        <span class="toolbar-label">Industry</span>
+                        <select id="industrySelect" class="select select-sm" aria-label="Industry">
+                            <option value="manufacturing">Manufacturing</option>
+                            <option value="construction">Construction</option>
+                            <option value="financial services">Financial Services</option>
+                        </select>
+                    </label>
 
-                <select id="modeSelect" class="select" title="Capture Mode" aria-label="Capture Mode">
-                    <option value="extension">Chrome Extension</option>
-                    <option value="mic">Microphone</option>
-                    <option value="bot">Meeting Bot</option>
-                </select>
+                    <div class="toolbar-field" id="meetingUrlGroup" style="display: none;">
+                        <label for="meetingUrl" class="toolbar-label">URL</label>
+                        <input type="url" id="meetingUrl" class="input input-sm input-url" placeholder="Meeting URL..." value="https://meet.google.com/vibe-note-demo" aria-label="Meeting URL">
+                    </div>
 
-                <button class="btn btn-primary" id="startLiveBtn" type="button"><i class="fa-solid fa-microphone"></i> Start Live Session</button>
-                <button class="btn btn-secondary" id="uploadBtn" type="button"><i class="fa-solid fa-cloud-arrow-up"></i> Upload Recording</button>
-                <button class="btn btn-danger" id="endBtn" type="button" style="display: none;"><i class="fa-solid fa-circle-stop"></i> End Meeting</button>
-                <span id="authUserBadge" class="user-badge" style="display: none;"></span>
-                <button class="btn btn-secondary" id="logoutBtn" type="button" style="display: none;"><i class="fa-solid fa-right-from-bracket"></i> Logout</button>
-                <button class="btn btn-secondary" id="openAuthBtn" type="button"><i class="fa-solid fa-user"></i> Sign In</button>
+                    <div class="session-settings-wrap" id="sessionSettingsWrap">
+                        <button class="btn btn-secondary btn-sm session-settings-btn" id="sessionSettingsBtn" type="button" aria-expanded="false" aria-haspopup="true">
+                            <i class="fa-solid fa-sliders"></i> Session settings
+                        </button>
+                        <div class="session-settings-popover" id="sessionSettingsPopover">
+                            <label for="reportEmail" class="toolbar-label">Report email</label>
+                            <input type="email" id="reportEmail" class="input input-sm input-email" placeholder="Email for report (optional)" aria-label="Report email">
+                        </div>
+                    </div>
+                </div>
 
-                <input type="file" id="audioFileInput" style="display: none;" accept="audio/*">
+                <div class="toolbar-actions">
+                    <button class="btn btn-primary btn-sm" id="startLiveBtn" type="button"><i class="fa-solid fa-microphone"></i> Start Session</button>
+                    <button class="btn btn-secondary btn-sm" id="uploadBtn" type="button"><i class="fa-solid fa-cloud-arrow-up"></i> Upload Recording</button>
+                    <button class="btn btn-danger btn-sm" id="endBtn" type="button" style="display: none;"><i class="fa-solid fa-circle-stop"></i> End Meeting</button>
+                    <input type="file" id="audioFileInput" style="display: none;" accept="audio/*">
+                </div>
             </div>
         </header>
 
-        <!-- File Upload Progress Bar -->
-        <div class="progress-container" id="progressContainer">
-            <div class="progress-label">Uploading &amp; Processing Audio Stream (Silero VAD + Whisper AI + Gemini)...</div>
-            <div class="progress-track">
-                <div class="progress-bar-fill"></div>
+        <!-- Content Area (takes remaining 1fr height) -->
+        <div class="content-area">
+            <!-- Non-shifting Upload Progress Overlay -->
+            <div class="progress-container" id="progressContainer">
+                <div class="progress-label">Uploading &amp; Processing Audio Stream (Silero VAD + Whisper AI + Gemini)...</div>
+                <div class="progress-track">
+                    <div class="progress-bar-fill"></div>
+                </div>
             </div>
-        </div>
 
         <!-- Live Workspace -->
         <main id="liveWorkspace" class="live-workspace">
@@ -140,44 +179,20 @@
                 </section>
             </div>
 
-            <!-- Bottom Executive Summary Report -->
-            <section class="bottom-report-panel" id="reportPanel" aria-label="Executive Summary Report">
+        </main>
+
+        <!-- Report Workspace (accessible via Report tab) -->
+        <section id="reportWorkspace" class="report-workspace" style="display: none;" aria-label="Report Workspace">
+            <div class="bottom-report-panel" id="reportPanel">
                 <h2 class="panel-title panel-title-accent"><i class="fa-solid fa-file-signature"></i> Post-Meeting Executive Summary Report</h2>
                 <div id="reportStructuredContainer">
-                    <div class="report-grid">
-                        <div class="summary-content" id="reportSummary">
-                            <h3>Executive Summary</h3>
-                            <p class="text-muted-note">Generating summary insights...</p>
-                        </div>
-
-                        <div>
-                            <div class="decisions-box" id="reportDecisions">
-                                <h3>Decisions Recorded</h3>
-                                <p class="text-muted-note">No decisions saved.</p>
-                            </div>
-
-                            <div class="panel-title"><i class="fa-solid fa-list-check"></i> Delegated Action Items</div>
-                            <div class="actions-table-wrapper">
-                                <table id="actionsTable" class="data-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Owner</th>
-                                            <th>Task Description</th>
-                                            <th>Deadline</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="actionsTableBody">
-                                        <tr>
-                                            <td colspan="3" class="cell-center cell-muted">No actions assigned yet.</td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                    <div class="empty-placeholder" id="reportEmptyPlaceholder">
+                        <i class="fa-solid fa-file-signature"></i>
+                        <span>End a meeting or upload a recording to view the executive report.</span>
                     </div>
                 </div>
-            </section>
-        </main>
+            </div>
+        </section>
 
         <!-- History Workspace -->
         <section id="historyWorkspace" class="history-workspace" style="display: none;" aria-label="Meeting History">
@@ -206,6 +221,7 @@
                 </div>
             </div>
         </section>
+        </div>
     </div>
 
     <!-- Instruction Modal -->

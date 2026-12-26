@@ -14,10 +14,21 @@ let isMicCapturing = false;
 
 // Tab and History Elements
 const tabLiveBtn = document.getElementById('tabLiveBtn');
+const tabReportBtn = document.getElementById('tabReportBtn');
 const tabHistoryBtn = document.getElementById('tabHistoryBtn');
+const liveToolbar = document.getElementById('liveToolbar');
 const liveWorkspace = document.getElementById('liveWorkspace');
+const reportWorkspace = document.getElementById('reportWorkspace');
 const historyWorkspace = document.getElementById('historyWorkspace');
 const historyTableBody = document.getElementById('historyTableBody');
+const modeSelectEl = document.getElementById('modeSelect');
+const meetingUrlGroup = document.getElementById('meetingUrlGroup');
+const sessionSettingsBtn = document.getElementById('sessionSettingsBtn');
+const sessionSettingsPopover = document.getElementById('sessionSettingsPopover');
+const userMenuWrap = document.getElementById('userMenuWrap');
+const userMenuBtn = document.getElementById('userMenuBtn');
+const userMenuDropdown = document.getElementById('userMenuDropdown');
+const userMenuLabel = document.getElementById('userMenuLabel');
 
 // Base URL: relative when served by Flask, localhost fallback only if opened via file://
 const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
@@ -327,7 +338,9 @@ function applyAuthenticatedUser(user) {
     currentUser = user;
     authModal.classList.remove('active');
     authUserBadge.textContent = user.email;
-    authUserBadge.style.display = 'inline-block';
+    if (userMenuLabel) userMenuLabel.textContent = user.name || user.email.split('@')[0];
+    if (userMenuWrap) userMenuWrap.style.display = 'inline-flex';
+    if (userMenuDropdown) userMenuDropdown.classList.remove('open');
     logoutBtn.style.display = 'inline-flex';
     openAuthBtn.style.display = 'none';
     const reportEmailEl = document.getElementById('reportEmail');
@@ -345,7 +358,8 @@ function applyLoggedOutState() {
     }
     resetLiveControls();
     resetDashboard();
-    authUserBadge.style.display = 'none';
+    if (userMenuWrap) userMenuWrap.style.display = 'none';
+    if (userMenuDropdown) userMenuDropdown.classList.remove('open');
     logoutBtn.style.display = 'none';
     openAuthBtn.style.display = 'inline-flex';
     document.getElementById('reportEmail').value = '';
@@ -1384,6 +1398,7 @@ function renderFinalReport(data) {
         decisionsId: 'reportDecisions',
         actionsBodyId: 'actionsTableBody'
     });
+    switchTab('report');
 
     if (Array.isArray(data?.speaker_stats)) {
         renderSpeakerStatsPanel(data.speaker_stats, data.meeting_id || data.session_id || lastActiveMeetingId);
@@ -1433,20 +1448,67 @@ function renderFinalReport(data) {
     reportPanel.scrollIntoView({ behavior: 'smooth' });
 }
 
-// Tab Switching: Live Workspace vs History
-tabLiveBtn.addEventListener('click', () => {
-    tabLiveBtn.classList.add('active');
-    tabHistoryBtn.classList.remove('active');
-    liveWorkspace.style.display = 'block';
-    historyWorkspace.style.display = 'none';
+// Tab Switching: Live, Report, History + Header Popovers & Bot URL visibility
+function switchTab(tabName) {
+    tabLiveBtn.classList.toggle('active', tabName === 'live');
+    if (tabReportBtn) tabReportBtn.classList.toggle('active', tabName === 'report');
+    tabHistoryBtn.classList.toggle('active', tabName === 'history');
+
+    if (liveToolbar) liveToolbar.style.display = tabName === 'live' ? 'flex' : 'none';
+    liveWorkspace.style.display = tabName === 'live' ? 'grid' : 'none';
+    if (reportWorkspace) reportWorkspace.style.display = tabName === 'report' ? 'block' : 'none';
+    historyWorkspace.style.display = tabName === 'history' ? 'block' : 'none';
+
+    if (tabName === 'history') {
+        loadHistory();
+    }
+}
+
+tabLiveBtn.addEventListener('click', () => switchTab('live'));
+if (tabReportBtn) tabReportBtn.addEventListener('click', () => switchTab('report'));
+tabHistoryBtn.addEventListener('click', () => switchTab('history'));
+
+function syncMeetingUrlVisibility() {
+    if (!meetingUrlGroup || !modeSelectEl) return;
+    meetingUrlGroup.style.display = modeSelectEl.value === 'bot' ? 'inline-flex' : 'none';
+}
+if (modeSelectEl) {
+    modeSelectEl.addEventListener('change', syncMeetingUrlVisibility);
+    syncMeetingUrlVisibility();
+}
+
+if (sessionSettingsBtn && sessionSettingsPopover) {
+    sessionSettingsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = sessionSettingsPopover.classList.toggle('open');
+        sessionSettingsBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    });
+}
+
+if (userMenuBtn && userMenuDropdown) {
+    userMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = userMenuDropdown.classList.toggle('open');
+        userMenuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    });
+}
+
+document.addEventListener('click', (e) => {
+    if (sessionSettingsPopover && sessionSettingsBtn && !sessionSettingsPopover.contains(e.target) && e.target !== sessionSettingsBtn) {
+        sessionSettingsPopover.classList.remove('open');
+        sessionSettingsBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (userMenuDropdown && userMenuBtn && !userMenuDropdown.contains(e.target) && e.target !== userMenuBtn) {
+        userMenuDropdown.classList.remove('open');
+        userMenuBtn.setAttribute('aria-expanded', 'false');
+    }
 });
 
-tabHistoryBtn.addEventListener('click', () => {
-    tabHistoryBtn.classList.add('active');
-    tabLiveBtn.classList.remove('active');
-    liveWorkspace.style.display = 'none';
-    historyWorkspace.style.display = 'block';
-    loadHistory();
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        if (sessionSettingsPopover) sessionSettingsPopover.classList.remove('open');
+        if (userMenuDropdown) userMenuDropdown.classList.remove('open');
+    }
 });
 
 // Load archived meetings from database

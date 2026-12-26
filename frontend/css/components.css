@@ -536,13 +536,49 @@
     color: var(--emo-negative);
 }
 
-/* Progress Bar */
+/* Progress Bar (Non-shifting overlay) */
 .progress-container {
     display: none;
-    background: var(--bg-panel);
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    z-index: 500;
+    width: 360px;
+    max-width: calc(100% - 16px);
+    background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     padding: var(--space-2) var(--space-3);
+    box-shadow: var(--shadow-md);
+}
+
+/* User Menu Dropdown */
+.user-menu-dropdown {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 800;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--space-3);
+    box-shadow: var(--shadow-lg);
+    min-width: 220px;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.user-menu-dropdown.open {
+    display: flex;
+}
+
+.user-menu-email {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    word-break: break-all;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 .progress-label {
